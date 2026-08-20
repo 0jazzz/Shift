@@ -156,27 +156,42 @@ export default function SettingsDrawer() {
     const [dependencies, setDependencies] = useState<DependencyStatus[]>([])
     const [gpus, setGpus] = useState<GpuInfo[]>([])
     const [isRedownloading, setIsRedownloading] = useState<string | null>(null)
+    const settingsDataLoadedRef = useRef(false)
+    const settingsDataLoadingRef = useRef(false)
 
     useEffect(() => {
-        if (!isSettingsOpen || !window.electron?.invoke) return
-        let cancelled = false
+        if (
+            !isSettingsOpen ||
+            !window.electron?.invoke ||
+            settingsDataLoadedRef.current ||
+            settingsDataLoadingRef.current
+        ) return
 
         const loadSettingsData = async () => {
-            const [dependencyResult, gpuResult] = await Promise.all([
-                window.electron.invoke<DependencyStatus[]>('checkDependencies'),
-                window.electron.invoke<GpuInfo[]>('detectGpus'),
-            ])
-            if (cancelled) return
+            settingsDataLoadingRef.current = true
+            try {
+                const [dependencyResult, gpuResult] = await Promise.all([
+                    window.electron.invoke<DependencyStatus[]>('checkDependencies'),
+                    window.electron.invoke<GpuInfo[]>('detectGpus'),
+                ])
 
-            const dependencyList = Array.isArray(dependencyResult) ? dependencyResult : []
-            const gpuList = Array.isArray(gpuResult) ? gpuResult : []
-            setDependencies(dependencyList)
-            setGpus(gpuList)
-            if (gpuList.length > 0 && !gpuPreference) setGpuPreference(gpuList[0].name)
+                const dependencyList = Array.isArray(dependencyResult) ? dependencyResult : []
+                const gpuList = Array.isArray(gpuResult) ? gpuResult : []
+                setDependencies(dependencyList)
+                setGpus(gpuList)
+                settingsDataLoadedRef.current = true
+                if (gpuList.length > 0 && !gpuPreference) setGpuPreference(gpuList[0].name)
+            } finally {
+                settingsDataLoadingRef.current = false
+            }
         }
 
-        void loadSettingsData().catch(error => console.error('Failed to load settings data:', error))
-        return () => { cancelled = true }
+        // Let the drawer paint and finish its short entrance transition before
+        // starting process-heavy dependency and GPU detection on Linux.
+        const timer = window.setTimeout(() => {
+            void loadSettingsData().catch(error => console.error('Failed to load settings data:', error))
+        }, 140)
+        return () => window.clearTimeout(timer)
     }, [gpuPreference, isSettingsOpen, setGpuPreference])
 
     const handleRedownload = async (depName: string) => {
@@ -193,15 +208,16 @@ export default function SettingsDrawer() {
             {/* Backdrop */}
             <div
                 onClick={toggleSettings}
-                className={`fixed inset-0 bg-black/60 z-40 transition-opacity duration-200 ${
+                className={`fixed inset-0 bg-black/60 z-40 transition-opacity duration-100 ${
                     isSettingsOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
                 }`}
             />
 
             {/* Drawer */}
             <div
-                className={`fixed right-0 top-0 h-full w-96 bg-[#0a0a0a] border-l border-[#1a1a1a] z-50 flex flex-col font-mono text-xs overflow-hidden shadow-2xl transition-transform duration-200 ease-out will-change-transform ${
-                    isSettingsOpen ? 'translate-x-0' : 'translate-x-full'
+                aria-hidden={!isSettingsOpen}
+                className={`fixed inset-y-0 right-0 w-96 max-w-full bg-[#0a0a0a] border-l border-[#1a1a1a] z-50 flex flex-col font-mono text-xs overflow-hidden shadow-2xl transition-transform duration-100 ease-out will-change-transform ${
+                    isSettingsOpen ? 'visible translate-x-0' : 'invisible translate-x-full pointer-events-none'
                 }`}
             >
                         {/* Header */}
@@ -216,7 +232,7 @@ export default function SettingsDrawer() {
                         </div>
 
                         {/* Content */}
-                        <div className="flex-1 overflow-y-auto custom-scrollbar">
+                        <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
 
                             {/* Archive & Logs Settings */}
                             <Section label="OUTPUT_HANDLING" icon={Folder} tooltip="Configure how your history and logs are saved." id="tour-autosave-settings">

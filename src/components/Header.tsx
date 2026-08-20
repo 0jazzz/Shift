@@ -21,7 +21,7 @@ export default function Header() {
 
     return (
         <div
-            className="h-9 bg-[#0a0a0a] border-b border-[#1a1a1a] flex items-center px-3 justify-between font-mono text-xs select-none"
+            className="h-9 bg-[#0a0a0a] border-b border-[#1a1a1a] flex items-center px-4 justify-between font-mono text-xs select-none"
             onPointerDown={(e) => {
                 // Start drag if we didn't click a button or interactive element
                 if (!(e.target as HTMLElement).closest('button')) {
@@ -30,8 +30,8 @@ export default function Header() {
             }}
         >
             {/* Left: Logo & Status */}
-            <div className="flex items-center gap-4 flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-shrink-0">
+            <div className="flex items-center gap-6 flex-1 min-w-0">
+                <div className="flex items-center gap-2.5 flex-shrink-0">
                     <div className="w-6 h-6 rounded border border-[#222] bg-gradient-to-br from-blue-500/20 to-purple-500/20 flex items-center justify-center">
                         <Monitor className="w-3 h-3 text-blue-400" />
                     </div>
@@ -42,19 +42,19 @@ export default function Header() {
                 <div className="h-4 w-px bg-[#222] flex-shrink-0" />
 
                 {/* System Status */}
-                <div className="flex items-center gap-3 text-neutral-500 overflow-hidden">
-                    <div className="flex items-center gap-1 flex-shrink-0">
+                <div className="flex items-center gap-5 text-neutral-500 overflow-hidden">
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
                         <Activity className={`w-3 h-3 ${activeCount > 0 ? 'text-green-500 animate-pulse' : 'text-neutral-600'}`} />
                         <span className="truncate">{activeCount > 0 ? `ACTIVE:${activeCount}` : 'IDLE'}</span>
                     </div>
-                    <div className="flex items-center gap-1 flex-shrink-0">
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
                         <Cpu className="w-3 h-3" />
                         <span className="truncate">QUEUE:{taskCount}</span>
                     </div>
                     <button
                         id="tour-logs-button"
                         onClick={toggleLogs}
-                        className={`flex items-center gap-1 hover:text-white transition-colors flex-shrink-0 ${activeFloatingPanel === 'logs' ? 'text-white' : ''}`}
+                        className={`flex items-center gap-1.5 hover:text-white transition-colors flex-shrink-0 ${activeFloatingPanel === 'logs' ? 'text-white' : ''}`}
                     >
                         <Terminal className="w-3 h-3" />
                         <span className="truncate">LOGS{logCount > 0 ? `:${logCount}` : ''}</span>
@@ -62,7 +62,7 @@ export default function Header() {
                     <button
                         id="tour-archive-button"
                         onClick={toggleArchive}
-                        className={`flex items-center gap-1 hover:text-white transition-colors flex-shrink-0 ${activeFloatingPanel === 'archive' ? 'text-white' : ''}`}
+                        className={`flex items-center gap-1.5 hover:text-white transition-colors flex-shrink-0 ${activeFloatingPanel === 'archive' ? 'text-white' : ''}`}
                     >
                         <Clock className="w-3 h-3" />
                         <span className="truncate">ARCHIVE</span>
@@ -71,7 +71,7 @@ export default function Header() {
             </div>
 
             {/* Right: Controls */}
-            <div className="flex items-center gap-2 flex-shrink-0 ml-4">
+            <div className="flex items-center gap-3 flex-shrink-0 ml-6">
                 <button
                     onClick={toggleSettings}
                     className="p-1.5 hover:bg-[#1a1a1a] rounded transition-colors"
@@ -81,7 +81,7 @@ export default function Header() {
 
                 <div className="h-4 w-px bg-[#222]" />
 
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-2">
                     <button onClick={handleMinimize} className="p-1.5 hover:bg-[#1a1a1a] rounded transition-colors">
                         <Minus className="w-3.5 h-3.5 text-neutral-500 hover:text-white" />
                     </button>

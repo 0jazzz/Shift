@@ -6,6 +6,7 @@ import { Loader2, Play, Square, Trash2 } from 'lucide-react'
 import Header from './components/Header'
 import HeroDropZone from './components/HeroDropZone'
 import SettingsDrawer from './components/SettingsDrawer'
+import SplashScreen from './components/SplashScreen'
 import SmartDropdown from './components/SmartDropdown'
 import TaskList from './components/TaskList'
 import { useAppStore, type Task } from './store/appStore'
@@ -59,6 +60,10 @@ function App() {
     const [showQuitConfirm, setShowQuitConfirm] = useState(false)
     const [initNotice, setInitNotice] = useState<InitNotice | null>(null)
     const [batchFormat, setBatchFormat] = useState('Select')
+    const [showSplash, setShowSplash] = useState(false)
+    const [splashReady, setSplashReady] = useState(true)
+    const [splashKey, setSplashKey] = useState(0)
+    const [onboardingKey, setOnboardingKey] = useState(0)
 
     const shouldStop = useRef(false)
     const pausedRef = useRef(false)
@@ -258,6 +263,21 @@ function App() {
         pausedRef.current = true
         addLog('Conversion paused')
     }
+
+    const replayOnboarding = useCallback(() => {
+        useAppStore.setState({ isSettingsOpen: false, hasCompletedOnboarding: true })
+        window.setTimeout(() => {
+            setOnboardingKey(key => key + 1)
+            useAppStore.setState({ hasCompletedOnboarding: false })
+        }, 100)
+    }, [])
+
+    const replaySplash = useCallback(() => {
+        setSplashKey(key => key + 1)
+        setSplashReady(false)
+        setShowSplash(true)
+        window.setTimeout(() => setSplashReady(true), 500)
+    }, [])
 
     const handleQuitConfirm = async () => {
         const { autoSaveLogs, logs } = useAppStore.getState()
@@ -564,6 +584,33 @@ function App() {
 
             <SettingsDrawer />
 
+            {!showSplash && (
+                <div className="fixed bottom-4 right-4 z-[9998] flex max-w-[calc(100vw-2rem)] flex-wrap justify-end gap-2">
+                    <button
+                        onClick={replayOnboarding}
+                        className="px-3 py-1.5 text-xs font-mono bg-white/10 hover:bg-white/20 text-white/60 hover:text-white rounded border border-white/10 transition-colors"
+                    >
+                        ▶ Replay Onboarding
+                    </button>
+                    <button
+                        onClick={replaySplash}
+                        className="px-3 py-1.5 text-xs font-mono bg-white/10 hover:bg-white/20 text-white/60 hover:text-white rounded border border-white/10 transition-colors"
+                    >
+                        ▶ Replay Splash
+                    </button>
+                </div>
+            )}
+
+            <AnimatePresence>
+                {showSplash && (
+                    <SplashScreen
+                        key={`splash-${splashKey}`}
+                        appReady={splashReady}
+                        onComplete={() => setShowSplash(false)}
+                    />
+                )}
+            </AnimatePresence>
+
             <Suspense fallback={null}>
                 <ArchivePanel />
                 <LogsPanel />
@@ -575,7 +622,7 @@ function App() {
                 )}
 
                 {!hasCompletedOnboarding && !showFirstRun && (
-                    <Onboarding onComplete={() => useAppStore.getState().completeOnboarding()} />
+                    <Onboarding key={onboardingKey} onComplete={() => useAppStore.getState().completeOnboarding()} />
                 )}
             </Suspense>
 

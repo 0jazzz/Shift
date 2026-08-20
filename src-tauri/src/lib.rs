@@ -86,8 +86,7 @@ fn get_version_line(bin: &Path, args: &[&str]) -> Option<String> {
         .map(|l| l.to_string())
 }
 
-#[tauri::command]
-fn check_dependencies() -> Vec<DependencyStatus> {
+fn check_dependencies_sync() -> Vec<DependencyStatus> {
     let mut deps = Vec::new();
 
     // Prefer local bundled binaries (Windows builds often bundle `.exe` in `.bin/`)
@@ -171,16 +170,24 @@ fn check_dependencies() -> Vec<DependencyStatus> {
 }
 
 #[tauri::command]
-fn get_missing_dependencies() -> Vec<String> {
-    let deps = check_dependencies();
+async fn check_dependencies() -> Vec<DependencyStatus> {
+    tauri::async_runtime::spawn_blocking(check_dependencies_sync)
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn get_missing_dependencies() -> Vec<String> {
+    let deps = tauri::async_runtime::spawn_blocking(check_dependencies_sync)
+        .await
+        .unwrap_or_default();
     deps.into_iter()
         .filter(|d| !d.found)
         .map(|d| d.name)
         .collect()
 }
 
-#[tauri::command]
-fn detect_gpus() -> Vec<GpuInfo> {
+fn detect_gpus_sync() -> Vec<GpuInfo> {
     let mut gpus = Vec::new();
 
     // Windows-only native query.
@@ -254,6 +261,13 @@ fn detect_gpus() -> Vec<GpuInfo> {
     }
 
     gpus
+}
+
+#[tauri::command]
+async fn detect_gpus() -> Vec<GpuInfo> {
+    tauri::async_runtime::spawn_blocking(detect_gpus_sync)
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
