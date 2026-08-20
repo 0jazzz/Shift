@@ -2,19 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AnimatePresence, motion } from 'framer-motion'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useShallow } from 'zustand/react/shallow'
-import {
-    AlertTriangle,
-    CheckCircle2,
-    Files,
-    Gauge,
-    LoaderCircle,
-    Pause,
-    Play,
-    ShieldCheck,
-    Square,
-    Trash2,
-    X,
-} from 'lucide-react'
+import { Loader2, Play, Square, Trash2 } from 'lucide-react'
 import Header from './components/Header'
 import HeroDropZone from './components/HeroDropZone'
 import SettingsDrawer from './components/SettingsDrawer'
@@ -404,169 +392,184 @@ function App() {
         pauseResolver.current = null
     }
 
-    const totalSize = useMemo(() => {
-        const bytes = queueStats.totalBytes
-        if (!bytes) return 'Calculating size'
-        const units = ['B', 'KB', 'MB', 'GB', 'TB']
-        const unit = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
-        return `${(bytes / 1024 ** unit).toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`
-    }, [queueStats.totalBytes])
-
     const canConvert = queueStats.configured > 0 && (!isConverting || isPaused)
 
     return (
-        <div className="app-shell relative flex h-screen select-none flex-col overflow-hidden text-white">
-            <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-                <div className="absolute -left-[15%] -top-[45%] h-[70%] w-[60%] rounded-full bg-violet-700/[0.09] blur-[120px]" />
-                <div className="absolute -bottom-[45%] -right-[15%] h-[70%] w-[55%] rounded-full bg-cyan-600/[0.055] blur-[130px]" />
-            </div>
-
+        <div className="h-screen bg-black text-white flex flex-col select-none overflow-hidden font-sans">
             <Header />
 
-            <main className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden px-4 pb-4 pt-4 sm:px-5 sm:pb-5 lg:px-7 lg:pt-5">
-                {tasks.length === 0 && (
-                    <div className="mb-5 shrink-0">
-                        <div className="mb-1.5 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-300/70">
-                            <span className="h-px w-5 bg-violet-400/50" />
-                            Conversion workspace
+            <div className="flex-1 flex flex-col p-6 space-y-4 overflow-hidden">
+                <HeroDropZone onFileDrop={handleFileDrop} />
+
+                {tasks.length > 0 && (
+                    <div className="flex items-center justify-between px-6 py-4 border-b border-[#1a1a1a] bg-[#111] rounded-t-xl border-x">
+                        <div className="flex items-center gap-4">
+                            <div className="flex items-center gap-2">
+                                <span className="font-bold tracking-wider text-neutral-300 text-xs text-nowrap">CONVERSION_QUEUE</span>
+                                <span className="text-neutral-600 text-xs text-nowrap">({tasks.length} tasks)</span>
+                            </div>
+
+                            <div className="h-4 w-px bg-neutral-800" />
+
+                            <div className="relative group">
+                                <button
+                                    onClick={removeAllTasks}
+                                    disabled={isConverting}
+                                    className={`flex items-center gap-2 text-[10px] font-medium transition-colors ${isConverting
+                                        ? 'text-neutral-600 cursor-not-allowed'
+                                        : 'text-neutral-500 hover:text-red-400'
+                                        }`}
+                                >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>CLEAR ALL</span>
+                                </button>
+                                {isConverting && (
+                                    <div className="absolute top-full left-0 mt-2 px-2 py-1 bg-[#222] border border-[#333] text-neutral-300 text-[10px] rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-50">
+                                        Functionality not available during conversion
+                                    </div>
+                                )}
+                            </div>
                         </div>
-                        <h2 className="text-xl font-semibold tracking-[-0.035em] text-white/90 sm:text-2xl">Fast in. Clean out.</h2>
-                        <p className="mt-1 text-xs text-white/35 sm:text-sm">One focused place for every file you need to move forward.</p>
+
+                        <div className="flex items-center gap-3">
+                            {batchOptions.length > 0 && (
+                                <div className="flex items-center gap-2">
+                                    <span className="text-xs text-neutral-400 font-medium whitespace-nowrap">Convert all to:</span>
+                                    <SmartDropdown
+                                        value={batchFormat}
+                                        options={batchOptions}
+                                        onChange={handleBatchFormat}
+                                        align="right"
+                                    />
+                                </div>
+                            )}
+
+                            {queueStats.done > 0 && (
+                                <>
+                                    <div className="h-4 w-px bg-neutral-800" />
+                                    <button
+                                        onClick={clearCompleted}
+                                        className="p-2 rounded hover:bg-white/5 text-neutral-500 hover:text-white transition-colors"
+                                        title="Clear Completed"
+                                    >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                </>
+                            )}
+                        </div>
                     </div>
                 )}
 
-                <HeroDropZone compact={tasks.length > 0} onFileDrop={handleFileDrop} />
-
                 {tasks.length > 0 && (
-                    <section className="mt-3.5 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/[0.075] bg-black/20 shadow-[0_24px_80px_rgba(0,0,0,0.2)] backdrop-blur-sm">
-                        <div className="flex min-h-[58px] shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/[0.065] px-3.5 py-2.5 sm:px-4">
-                            <div className="flex min-w-0 items-center gap-3">
-                                <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/[0.08] bg-white/[0.04]">
-                                    <Files className="h-3.5 w-3.5 text-violet-300" />
-                                </div>
-                                <div className="min-w-0">
-                                    <div className="flex items-center gap-2">
-                                        <h2 className="text-[13px] font-semibold text-white/85">Conversion queue</h2>
-                                        <span className="rounded-md bg-white/[0.055] px-1.5 py-0.5 font-mono text-[9px] tabular-nums text-white/35">{tasks.length}</span>
-                                    </div>
-                                    <p className="mt-0.5 text-[10px] text-white/30">
-                                        {totalSize}
-                                        {queueStats.done > 0 && ` · ${queueStats.done} complete`}
-                                        {queueStats.error > 0 && ` · ${queueStats.error} need attention`}
-                                    </p>
-                                </div>
-                            </div>
-
-                            <div className="flex items-center gap-1.5 sm:gap-2">
-                                {batchOptions.length > 0 && !isConverting && (
-                                    <div className="mr-1 flex items-center gap-2">
-                                        <span className="hidden text-[10px] font-medium text-white/30 lg:inline">Set all to</span>
-                                        <SmartDropdown compact value={batchFormat} options={batchOptions} onChange={handleBatchFormat} align="right" />
-                                    </div>
-                                )}
-                                {queueStats.done > 0 && (
-                                    <button type="button" onClick={clearCompleted} className="queue-action" title="Clear completed files">
-                                        <CheckCircle2 className="h-3.5 w-3.5" />
-                                        <span className="hidden lg:inline">Clear done</span>
-                                    </button>
-                                )}
-                                <button
-                                    type="button"
-                                    onClick={removeAllTasks}
-                                    disabled={isConverting}
-                                    className="queue-action hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-30"
-                                    title={isConverting ? 'Queue is locked during conversion' : 'Clear queue'}
-                                >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                    <span className="hidden lg:inline">Clear</span>
-                                </button>
-                            </div>
-                        </div>
-
+                    <div className="flex-1 min-h-0 border-x border-b border-[#1a1a1a] rounded-b-xl bg-[#0a0a0a]/50 overflow-hidden flex flex-col">
                         <TaskList tasks={tasks} onRemove={removeTask} onFormatChange={handleFormatChange} onEditMetadata={setEditingTask} />
-                    </section>
+                    </div>
                 )}
 
-                {tasks.length > 0 ? (
-                    <footer className="mt-3 flex h-12 shrink-0 items-stretch gap-2.5">
-                        <div className="hidden items-center gap-4 rounded-xl border border-white/[0.07] bg-white/[0.025] px-4 text-[10px] text-white/35 md:flex">
-                            <span className="flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5 text-emerald-400/70" />Local processing</span>
-                            <span className="h-3 w-px bg-white/[0.08]" />
-                            <span className="flex items-center gap-1.5"><Gauge className="h-3.5 w-3.5 text-violet-300/70" />{queueStats.configured} ready</span>
-                        </div>
-
-                        <button
-                            type="button"
+                {tasks.length > 0 && (
+                    <div className="flex items-center gap-2 h-12 shrink-0">
+                        <motion.button
                             onClick={isPaused ? handleResume : handleConvertAll}
-                            disabled={!canConvert}
-                            className={`primary-action relative flex min-w-0 flex-1 items-center justify-center gap-2 overflow-hidden rounded-xl px-5 text-sm font-semibold ${
-                                isConverting && !isPaused ? 'primary-action--running' : ''
-                            }`}
+                            disabled={!canConvert || (isConverting && !isPaused)}
+                            className={`h-full rounded-xl font-medium text-sm flex items-center justify-center gap-2 transition-colors relative overflow-hidden group
+                                ${queueStats.configured > 0 || isConverting
+                                    ? (tasks.length > 1 && isConverting ? 'bg-[#0a0a0a] text-white border border-white/10' : 'bg-accent hover:bg-accent/90 text-white shadow-lg shadow-accent/20')
+                                    : 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                                }`}
+                            style={{ flexGrow: 1 }}
                         >
-                            {isConverting && !isPaused && (
-                                <span
-                                    className="absolute inset-y-0 left-0 origin-left bg-white/[0.075] transition-transform duration-100 ease-linear"
-                                    style={{ width: '100%', transform: `scaleX(${overallProgress / 100})` }}
-                                />
+                            {isConverting || isPaused ? (
+                                <>
+                                    {tasks.length > 1 && !isPaused && (
+                                        <div
+                                            className="absolute inset-y-0 left-0 bg-accent/90 transition-[width] duration-100 ease-linear"
+                                            style={{ width: `${overallProgress}%` }}
+                                        />
+                                    )}
+                                    <span className="relative z-10 flex items-center gap-2 drop-shadow-md">
+                                        {!isPaused && <Loader2 className="w-4 h-4 animate-spin" />}
+                                        {tasks.length > 1
+                                            ? (isPaused ? 'Resume Conversion' : `Converting... ${overallProgress}%`)
+                                            : (isPaused ? 'Resume' : 'Converting...')}
+                                    </span>
+                                </>
+                            ) : (
+                                <div className="relative z-10 flex items-center gap-2">
+                                    <Play className="w-4 h-4 fill-current" />
+                                    {tasks.length > 1 ? `Convert All (${queueStats.configured})` : 'Convert'}
+                                </div>
                             )}
-                            <span className="relative flex items-center gap-2">
-                                {isConverting && !isPaused ? (
-                                    <LoaderCircle className="h-4 w-4 animate-spin" />
-                                ) : isPaused ? (
-                                    <Play className="h-4 w-4 fill-current" />
-                                ) : (
-                                    <Play className="h-4 w-4 fill-current" />
-                                )}
-                                {isConverting && !isPaused
-                                    ? `Converting · ${overallProgress}%`
-                                    : isPaused
-                                        ? 'Resume conversion'
-                                        : queueStats.configured > 0
-                                            ? `Convert ${queueStats.configured} ${queueStats.configured === 1 ? 'file' : 'files'}`
-                                            : 'Choose an output format'}
-                            </span>
-                        </button>
+                        </motion.button>
 
-                        <AnimatePresence initial={false}>
+                        <AnimatePresence>
                             {(isConverting || isPaused) && (
                                 <motion.button
-                                    type="button"
-                                    initial={{ opacity: 0, width: 0 }}
-                                    animate={{ opacity: 1, width: isPaused ? 112 : 96 }}
-                                    exit={{ opacity: 0, width: 0 }}
-                                    transition={{ duration: 0.16 }}
+                                    initial={{ width: 0, opacity: 0, marginLeft: 0 }}
+                                    animate={{ width: 'auto', opacity: 1, marginLeft: 8 }}
+                                    exit={{ width: 0, opacity: 0, marginLeft: 0 }}
+                                    transition={{ duration: 0.14 }}
                                     onClick={handlePauseOrQuit}
-                                    className={`flex items-center justify-center gap-2 overflow-hidden rounded-xl border text-xs font-medium transition-colors ${
-                                        isPaused
-                                            ? 'border-rose-400/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/15'
-                                            : 'border-white/[0.08] bg-white/[0.035] text-white/55 hover:bg-white/[0.065] hover:text-white'
-                                    }`}
+                                    className={`h-full border rounded-xl flex items-center justify-center whitespace-nowrap overflow-hidden transition-colors px-4
+                                        ${isPaused
+                                            ? 'bg-red-500 hover:bg-red-600 text-white border-red-600'
+                                            : 'bg-red-500/10 hover:bg-red-500/20 border-red-500/50 text-red-500'
+                                        }`}
                                 >
-                                    {isPaused ? <Square className="h-3.5 w-3.5 fill-current" /> : <Pause className="h-3.5 w-3.5 fill-current" />}
-                                    <span>{isPaused ? 'Stop batch' : 'Pause'}</span>
+                                    <Square className="w-4 h-4 fill-current" />
+                                    <span className="ml-2 font-medium hidden sm:inline">{isPaused ? 'Quit' : 'Stop'}</span>
                                 </motion.button>
                             )}
                         </AnimatePresence>
-                    </footer>
-                ) : (
-                    <footer className="mt-4 flex shrink-0 items-center justify-center gap-4 text-[10px] text-white/25 sm:gap-6 sm:text-[11px]">
-                        <span className="flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5 text-emerald-400/60" />Files stay on this device</span>
-                        <span className="h-3 w-px bg-white/[0.07]" />
-                        <span className="flex items-center gap-1.5"><Gauge className="h-3.5 w-3.5 text-violet-300/60" />Hardware accelerated</span>
-                    </footer>
+                    </div>
                 )}
-            </main>
+
+                <AnimatePresence>
+                    {showQuitConfirm && (
+                        <motion.div
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center font-sans"
+                        >
+                            <motion.div
+                                initial={{ scale: 0.96, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                exit={{ scale: 0.96, opacity: 0 }}
+                                transition={{ duration: 0.14 }}
+                                className="bg-[#111] border border-neutral-800 rounded-xl p-6 shadow-2xl max-w-sm w-full"
+                            >
+                                <h3 className="text-lg font-bold text-white mb-2">Quit Conversion?</h3>
+                                <p className="text-neutral-400 text-sm mb-6">
+                                    This will stop the current process and clear the conversion queue. All unsaved progress will be lost.
+                                </p>
+                                <div className="flex items-center gap-3">
+                                    <button
+                                        onClick={() => setShowQuitConfirm(false)}
+                                        className="flex-1 px-4 py-2 rounded-lg bg-neutral-800 text-white hover:bg-neutral-700 font-medium text-sm transition-colors"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        onClick={handleQuitConfirm}
+                                        className="flex-1 px-4 py-2 rounded-lg bg-red-500 text-white hover:bg-red-600 font-medium text-sm transition-colors"
+                                    >
+                                        Quit
+                                    </button>
+                                </div>
+                            </motion.div>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
+            </div>
 
             <SettingsDrawer />
 
             <Suspense fallback={null}>
-                <LogsPanel />
                 <ArchivePanel />
-
+                <LogsPanel />
                 <AnimatePresence>
                     {editingTaskId && <MetadataModal />}
                 </AnimatePresence>
-
                 {showFirstRun && (
                     <FirstRunModal missingDeps={missingDeps} onDismiss={() => setShowFirstRun(false)} />
                 )}
@@ -576,62 +579,22 @@ function App() {
                 )}
             </Suspense>
 
-            <AnimatePresence>
-                {showQuitConfirm && (
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        className="fixed inset-0 z-[120] grid place-items-center bg-black/65 p-4 backdrop-blur-md"
-                        onClick={() => setShowQuitConfirm(false)}
-                    >
-                        <motion.div
-                            initial={{ opacity: 0, y: 8, scale: 0.985 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: 5, scale: 0.99 }}
-                            transition={{ duration: 0.16 }}
-                            onClick={event => event.stopPropagation()}
-                            className="w-full max-w-sm rounded-2xl border border-white/[0.1] bg-[#12131a] p-5 shadow-[0_30px_100px_rgba(0,0,0,0.65)]"
+            {initNotice && (
+                <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm">
+                    <div className="bg-[#111] border border-[#222] rounded-lg p-6 max-w-sm w-full mx-4 shadow-xl">
+                        <h3 className={`text-base font-bold mb-2 ${initNotice.type === 'warning' ? 'text-yellow-400' : 'text-blue-400'}`}>
+                            {initNotice.type === 'warning' ? 'Warning' : 'Output Folder Status'}
+                        </h3>
+                        <p className="text-xs text-neutral-400 mb-4 leading-relaxed">{initNotice.message}</p>
+                        <button
+                            onClick={() => setInitNotice(null)}
+                            className="w-full py-2 bg-blue-600 hover:bg-blue-500 rounded text-xs text-white transition-colors"
                         >
-                            <div className="flex items-start gap-3">
-                                <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-rose-400/20 bg-rose-500/10">
-                                    <AlertTriangle className="h-4 w-4 text-rose-300" />
-                                </div>
-                                <div>
-                                    <h3 className="text-base font-semibold text-white/90">Stop this batch?</h3>
-                                    <p className="mt-1.5 text-xs leading-5 text-white/40">The active conversion will stop and the current queue will be cleared.</p>
-                                </div>
-                                <button type="button" onClick={() => setShowQuitConfirm(false)} className="icon-button -mr-1 -mt-1" aria-label="Close">
-                                    <X className="h-4 w-4" />
-                                </button>
-                            </div>
-                            <div className="mt-5 flex gap-2">
-                                <button type="button" onClick={() => setShowQuitConfirm(false)} className="secondary-button flex-1">Keep paused</button>
-                                <button type="button" onClick={handleQuitConfirm} className="danger-button flex-1">Stop and clear</button>
-                            </div>
-                        </motion.div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-
-            <AnimatePresence>
-                {initNotice && (
-                    <motion.button
-                        type="button"
-                        initial={{ opacity: 0, y: 12 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: 8 }}
-                        onClick={() => setInitNotice(null)}
-                        className="fixed bottom-5 left-1/2 z-[110] flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-white/[0.1] bg-[#171820]/95 px-3.5 py-2.5 text-xs text-white/65 shadow-2xl backdrop-blur-xl"
-                    >
-                        {initNotice.type === 'warning'
-                            ? <AlertTriangle className="h-4 w-4 text-amber-300" />
-                            : <CheckCircle2 className="h-4 w-4 text-emerald-300" />}
-                        {initNotice.message}
-                        <X className="ml-1 h-3.5 w-3.5 text-white/30" />
-                    </motion.button>
-                )}
-            </AnimatePresence>
+                            Dismiss
+                        </button>
+                    </div>
+                </div>
+            )}
         </div>
     )
 }
