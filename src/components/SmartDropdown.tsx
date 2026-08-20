@@ -1,60 +1,139 @@
-import { useState, useRef, useEffect } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-import { ChevronDown, Check } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { AnimatePresence, motion } from 'framer-motion'
+import { Check, ChevronDown } from 'lucide-react'
 
 interface SmartDropdownProps {
     options: string[]
     value: string
-    onChange: (val: string) => void
+    onChange: (value: string) => void
     align?: 'left' | 'right'
+    compact?: boolean
 }
 
-export default function SmartDropdown({ options, value, onChange, align = 'left' }: SmartDropdownProps) {
+interface MenuPosition {
+    top: number
+    left: number
+    width: number
+    openUp: boolean
+}
+
+export default function SmartDropdown({ options, value, onChange, align = 'left', compact = false }: SmartDropdownProps) {
     const [isOpen, setIsOpen] = useState(false)
-    const ref = useRef<HTMLDivElement>(null)
+    const [position, setPosition] = useState<MenuPosition>({ top: 0, left: 0, width: 124, openUp: false })
+    const buttonRef = useRef<HTMLButtonElement>(null)
+    const menuRef = useRef<HTMLDivElement>(null)
+    const menuId = useId()
+
+    const updatePosition = useCallback(() => {
+        const rect = buttonRef.current?.getBoundingClientRect()
+        if (!rect) return
+
+        const menuHeight = Math.min(options.length * 37 + 8, 264)
+        const openUp = window.innerHeight - rect.bottom < menuHeight + 12 && rect.top > menuHeight
+        const width = Math.max(rect.width, 124)
+        const left = align === 'right' ? rect.right - width : rect.left
+
+        setPosition({
+            top: openUp ? rect.top - 6 : rect.bottom + 6,
+            left: Math.max(8, Math.min(left, window.innerWidth - width - 8)),
+            width,
+            openUp,
+        })
+    }, [align, options.length])
 
     useEffect(() => {
-        function handleClickOutside(event: MouseEvent) {
-            if (ref.current && !ref.current.contains(event.target as Node)) {
+        if (!isOpen) return
+        updatePosition()
+
+        const handlePointerDown = (event: PointerEvent) => {
+            const target = event.target as Node
+            if (!buttonRef.current?.contains(target) && !menuRef.current?.contains(target)) setIsOpen(false)
+        }
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
                 setIsOpen(false)
+                buttonRef.current?.focus()
             }
         }
-        document.addEventListener("mousedown", handleClickOutside)
-        return () => document.removeEventListener("mousedown", handleClickOutside)
-    }, [])
+
+        document.addEventListener('pointerdown', handlePointerDown)
+        document.addEventListener('keydown', handleKeyDown)
+        window.addEventListener('resize', updatePosition)
+        window.addEventListener('scroll', updatePosition, true)
+        return () => {
+            document.removeEventListener('pointerdown', handlePointerDown)
+            document.removeEventListener('keydown', handleKeyDown)
+            window.removeEventListener('resize', updatePosition)
+            window.removeEventListener('scroll', updatePosition, true)
+        }
+    }, [isOpen, updatePosition])
 
     return (
-        <div className="relative" ref={ref}>
+        <>
             <button
-                onClick={() => setIsOpen(!isOpen)}
-                className="flex items-center space-x-2 bg-surface hover:bg-white/5 px-3 py-1.5 rounded-lg border border-neutral-800 hover:border-neutral-700 transition-colors text-sm w-32 justify-between"
+                ref={buttonRef}
+                type="button"
+                onClick={() => {
+                    updatePosition()
+                    setIsOpen(open => !open)
+                }}
+                className={`format-select ${compact ? 'format-select--compact' : ''} ${isOpen ? 'format-select--open' : ''}`}
+                aria-haspopup="listbox"
+                aria-expanded={isOpen}
+                aria-controls={menuId}
             >
-                <span className="truncate text-white/90">{value}</span>
-                <ChevronDown className="w-4 h-4 text-neutral-500" />
+                <span className={value === 'Select' ? 'text-white/35' : 'text-white/90'}>{value}</span>
+                <ChevronDown className={`h-3.5 w-3.5 text-white/35 transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`} />
             </button>
 
-            <AnimatePresence>
-                {isOpen && (
-                    <motion.div
-                        initial={{ opacity: 0, y: -10, scale: 0.95 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: -10, scale: 0.95 }}
-                        transition={{ type: "spring", stiffness: 300, damping: 20 }}
-                        className={`absolute z-[100] top-full mt-2 w-full bg-[#121212] border border-neutral-800 rounded-xl shadow-2xl overflow-hidden py-1 max-h-64 overflow-y-auto custom-scrollbar ${align === 'right' ? 'right-0' : 'left-0'}`}
-                    >
-                        {options.map((opt) => (
-                            <div
-                                key={opt}
-                                onClick={() => { onChange(opt); setIsOpen(false) }}
-                                className="px-4 py-2 text-sm hover:bg-accent/10 hover:text-accent cursor-pointer flex items-center justify-between transition-colors text-gray-400 hover:text-white"
-                            >
-                                <span>{opt}</span>
-                                {value === opt && <Check className="w-3 h-3 text-accent" />}
-                            </div>
-                        ))}
-                    </motion.div>
-                )}
-            </AnimatePresence>
-        </div>
+            {createPortal(
+                <AnimatePresence>
+                    {isOpen && (
+                        <motion.div
+                            ref={menuRef}
+                            id={menuId}
+                            role="listbox"
+                            aria-label="Output format"
+                            initial={{ opacity: 0, y: position.openUp ? 5 : -5, scale: 0.985 }}
+                            animate={{ opacity: 1, y: position.openUp ? '-100%' : 0, scale: 1 }}
+                            exit={{ opacity: 0, y: position.openUp ? 'calc(-100% + 4px)' : -4, scale: 0.985 }}
+                            transition={{ duration: 0.11, ease: [0.2, 0.8, 0.2, 1] }}
+                            style={{
+                                position: 'fixed',
+                                top: position.top,
+                                left: position.left,
+                                width: position.width,
+                                transformOrigin: position.openUp ? 'bottom' : 'top',
+                            }}
+                            className="z-[200] max-h-64 overflow-y-auto rounded-xl border border-white/[0.11] bg-[#14151d]/95 p-1 shadow-[0_18px_60px_rgba(0,0,0,0.55)] backdrop-blur-2xl custom-scrollbar"
+                        >
+                            {options.map(option => (
+                                <button
+                                    key={option}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={value === option}
+                                    onClick={() => {
+                                        onChange(option)
+                                        setIsOpen(false)
+                                        buttonRef.current?.focus()
+                                    }}
+                                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
+                                        value === option
+                                            ? 'bg-violet-500/15 text-violet-200'
+                                            : 'text-white/55 hover:bg-white/[0.06] hover:text-white'
+                                    }`}
+                                >
+                                    <span>{option}</span>
+                                    {value === option && <Check className="h-3.5 w-3.5" />}
+                                </button>
+                            ))}
+                        </motion.div>
+                    )}
+                </AnimatePresence>,
+                document.body,
+            )}
+        </>
     )
 }

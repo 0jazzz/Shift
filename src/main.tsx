@@ -8,8 +8,13 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 
-// Show the window now that React is ready to paint
-getCurrentWindow().show();
+const isTauriRuntime = '__TAURI_INTERNALS__' in window;
+
+// Show the native window now that React is ready to paint. Keeping the browser
+// preview path valid makes UI iteration and visual regression checks much faster.
+if (isTauriRuntime) {
+  getCurrentWindow().show();
+}
 
 // Remove loading screen after React mounts
 document.getElementById("loading")?.remove();
@@ -70,6 +75,18 @@ function legacyRemoveAllListeners(channel: string) {
 window.electron = {
   invoke: async (channel: string, ...args: any[]) => {
     try {
+      if (!isTauriRuntime) {
+        if (
+          channel === "getMissingDependencies" ||
+          channel === "checkDependencies" ||
+          channel === "detectGpus" ||
+          channel === "selectFiles"
+        ) return [];
+        if (channel === "getTargetFormats") return [];
+        if (channel === "getFileSize") return 0;
+        if (channel === "initializeOutputDirectories") return null;
+        return { success: false, error: "Native backend unavailable in browser preview" };
+      }
       if (channel === "getMissingDependencies")
         return await invoke("get_missing_dependencies");
       if (channel === "checkDependencies")
@@ -87,6 +104,14 @@ window.electron = {
         return await invoke("initialize_output_directories");
       if (channel === "openDefaultFileManager")
         return await invoke("open_default_file_manager");
+      if (channel === "selectFiles") {
+        const selected = await open({
+          directory: false,
+          multiple: true,
+        });
+        if (!selected) return [];
+        return Array.isArray(selected) ? selected : [selected];
+      }
       if (channel === "getFileSize")
         return await invoke("get_file_size", { path: args[0] });
       if (channel === "selectFolder") {

@@ -1,95 +1,94 @@
-import { Monitor, Minus, X, Square, Settings, Activity, Cpu, Terminal, Clock } from 'lucide-react'
-import { useAppStore } from '../store/appStore'
+import { Activity, Clock3, Minus, Settings, Square, Terminal, X, Zap } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
+import { useAppStore } from '../store/appStore'
 
 export default function Header() {
     const toggleSettings = useAppStore(state => state.toggleSettings)
     const toggleLogs = useAppStore(state => state.toggleLogs)
     const toggleArchive = useAppStore(state => state.toggleArchive)
     const tasks = useAppStore(state => state.tasks)
-    const logs = useAppStore(state => state.logs)
+    const logsCount = useAppStore(state => state.logs.length)
+    const activeFloatingPanel = useAppStore(state => state.activeFloatingPanel)
 
+    const activeCount = tasks.reduce((count, task) => count + (task.status === 'converting' ? 1 : 0), 0)
+    const isBusy = activeCount > 0
 
     const handleMinimize = () => invoke('window_minimize')
     const handleMaximize = () => invoke('window_maximize')
     const handleClose = () => invoke('window_close')
 
-    const activeCount = tasks.filter(t => t.status === 'converting').length
-
     return (
-        <div
-            className="h-9 bg-[#0a0a0a] border-b border-[#1a1a1a] flex items-center px-3 justify-between font-mono text-xs select-none"
-            onPointerDown={(e) => {
-                // Start drag if we didn't click a button or interactive element
-                if (!(e.target as HTMLElement).closest('button')) {
+        <header
+            className="relative z-30 flex h-12 shrink-0 items-center justify-between border-b border-white/[0.07] bg-[#0a0b10]/90 px-3 text-xs backdrop-blur-xl"
+            onPointerDown={(event) => {
+                if (!(event.target as HTMLElement).closest('button')) {
                     invoke('window_start_dragging')
                 }
             }}
         >
-            {/* Left: Logo & Status */}
-            <div className="flex items-center gap-4 flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-shrink-0">
-                    <div className="w-6 h-6 rounded border border-[#222] bg-gradient-to-br from-blue-500/20 to-purple-500/20 flex items-center justify-center">
-                        <Monitor className="w-3 h-3 text-blue-400" />
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+                <div className="flex shrink-0 items-center gap-2.5 pl-1">
+                    <div className="grid h-7 w-7 place-items-center rounded-lg border border-violet-400/25 bg-gradient-to-br from-violet-500/25 to-cyan-400/10 shadow-[0_0_24px_rgba(124,92,255,0.12)]">
+                        <Zap className="h-3.5 w-3.5 fill-violet-300 text-violet-300" />
                     </div>
-                    <span className="font-medium text-neutral-300 tracking-wider">SHIFT</span>
-                    <span className="text-[10px] text-neutral-600 bg-[#111] px-1.5 py-0.5 rounded">v1.0.0</span>
+                    <span className="text-[13px] font-semibold tracking-[0.16em] text-white">SHIFT</span>
+                    <span className="rounded-md border border-white/[0.06] bg-white/[0.035] px-1.5 py-0.5 font-mono text-[9px] text-white/35">0.1</span>
                 </div>
 
-                <div className="h-4 w-px bg-[#222] flex-shrink-0" />
+                <div className="mx-1 hidden h-4 w-px bg-white/[0.08] sm:block" />
 
-                {/* System Status */}
-                <div className="flex items-center gap-3 text-neutral-500 overflow-hidden">
-                    <div className="flex items-center gap-1 flex-shrink-0">
-                        <Activity className={`w-3 h-3 ${activeCount > 0 ? 'text-green-500 animate-pulse' : 'text-neutral-600'}`} />
-                        <span className="truncate">{activeCount > 0 ? `ACTIVE:${activeCount}` : 'IDLE'}</span>
+                <div className="hidden min-w-0 items-center gap-1.5 sm:flex">
+                    <div className={`status-pill ${isBusy ? 'status-pill--active' : ''}`}>
+                        <span className={`h-1.5 w-1.5 rounded-full ${isBusy ? 'animate-pulse bg-emerald-400' : 'bg-white/25'}`} />
+                        <span>{isBusy ? `${activeCount} active` : 'Ready'}</span>
                     </div>
-                    <div className="flex items-center gap-1 flex-shrink-0">
-                        <Cpu className="w-3 h-3" />
-                        <span className="truncate">QUEUE:{tasks.length}</span>
-                    </div>
-                    <button
-                        id="tour-logs-button"
-                        onClick={toggleLogs}
-                        className={`flex items-center gap-1 hover:text-white transition-colors flex-shrink-0 ${useAppStore.getState().activeFloatingPanel === 'logs' ? 'text-white' : ''}`}
-                    >
-                        <Terminal className="w-3 h-3" />
-                        <span className="truncate">LOGS{logs.length > 0 ? `:${logs.length}` : ''}</span>
-                    </button>
-                    <button
-                        id="tour-archive-button"
-                        onClick={toggleArchive}
-                        className={`flex items-center gap-1 hover:text-white transition-colors flex-shrink-0 ${useAppStore.getState().activeFloatingPanel === 'archive' ? 'text-white' : ''}`}
-                    >
-                        <Clock className="w-3 h-3" />
-                        <span className="truncate">ARCHIVE</span>
-                    </button>
+                    {tasks.length > 0 && (
+                        <div className="status-pill hidden lg:flex">
+                            <Activity className="h-3 w-3" />
+                            <span>{tasks.length} in queue</span>
+                        </div>
+                    )}
                 </div>
             </div>
 
-            {/* Right: Controls */}
-            <div className="flex items-center gap-2 flex-shrink-0 ml-4">
+            <nav className="flex shrink-0 items-center gap-1" aria-label="Application tools">
                 <button
-                    onClick={toggleSettings}
-                    className="p-1.5 hover:bg-[#1a1a1a] rounded transition-colors"
+                    id="tour-logs-button"
+                    onClick={toggleLogs}
+                    className={`titlebar-action ${activeFloatingPanel === 'logs' ? 'titlebar-action--active' : ''}`}
+                    title="Activity logs"
+                    aria-label="Open activity logs"
                 >
-                    <Settings className="w-3.5 h-3.5 text-neutral-500 hover:text-white" />
+                    <Terminal className="h-3.5 w-3.5" />
+                    <span className="hidden md:inline">Logs</span>
+                    {logsCount > 0 && <span className="rounded bg-white/[0.07] px-1 text-[9px] text-white/45">{logsCount}</span>}
+                </button>
+                <button
+                    id="tour-archive-button"
+                    onClick={toggleArchive}
+                    className={`titlebar-action ${activeFloatingPanel === 'archive' ? 'titlebar-action--active' : ''}`}
+                    title="Conversion history"
+                    aria-label="Open conversion history"
+                >
+                    <Clock3 className="h-3.5 w-3.5" />
+                    <span className="hidden md:inline">History</span>
+                </button>
+                <button onClick={toggleSettings} className="titlebar-action" title="Settings" aria-label="Open settings">
+                    <Settings className="h-3.5 w-3.5" />
                 </button>
 
-                <div className="h-4 w-px bg-[#222]" />
+                <div className="mx-1 h-4 w-px bg-white/[0.08]" />
 
-                <div className="flex items-center gap-1">
-                    <button onClick={handleMinimize} className="p-1.5 hover:bg-[#1a1a1a] rounded transition-colors">
-                        <Minus className="w-3.5 h-3.5 text-neutral-500 hover:text-white" />
-                    </button>
-                    <button onClick={handleMaximize} className="p-1.5 hover:bg-[#1a1a1a] rounded transition-colors">
-                        <Square className="w-3 h-3 text-neutral-500 hover:text-white" />
-                    </button>
-                    <button onClick={handleClose} className="p-1.5 hover:bg-red-500/20 rounded transition-colors group">
-                        <X className="w-3.5 h-3.5 text-neutral-500 group-hover:text-red-400" />
-                    </button>
-                </div>
-            </div>
-        </div>
+                <button onClick={handleMinimize} className="window-action" title="Minimize" aria-label="Minimize window">
+                    <Minus className="h-3.5 w-3.5" />
+                </button>
+                <button onClick={handleMaximize} className="window-action" title="Maximize" aria-label="Maximize window">
+                    <Square className="h-3 w-3" />
+                </button>
+                <button onClick={handleClose} className="window-action window-action--close" title="Close" aria-label="Close window">
+                    <X className="h-3.5 w-3.5" />
+                </button>
+            </nav>
+        </header>
     )
 }

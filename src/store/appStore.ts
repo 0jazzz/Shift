@@ -49,9 +49,11 @@ interface AppState {
 
     // Actions
     addTask: (task: Task) => void
+    addTasks: (tasks: Task[]) => void
     removeTask: (id: string) => void
     removeAllTasks: () => void
     updateTask: (id: string, updates: Partial<Task>) => void
+    updateTasks: (updates: Array<{ id: string; updates: Partial<Task> }>) => void
     setOutputPath: (category: 'video' | 'audio' | 'image' | 'doc', path: string) => void
     toggleSettings: () => void
     setSettingsOpen: (isOpen: boolean) => void
@@ -97,11 +99,23 @@ export const useAppStore = create<AppState>()(
             editingTaskId: null,
 
             addTask: (task) => set((state) => ({ tasks: [...state.tasks, task] })),
+            addTasks: (tasks) => set((state) => ({ tasks: [...state.tasks, ...tasks] })),
             removeTask: (id) => set((state) => ({ tasks: state.tasks.filter(t => t.id !== id) })),
             removeAllTasks: () => set({ tasks: [] }),
             updateTask: (id, updates) => set((state) => ({
                 tasks: state.tasks.map(t => t.id === id ? { ...t, ...updates } : t)
             })),
+            updateTasks: (updates) => set((state) => {
+                if (updates.length === 0) return state
+
+                const updatesById = new Map(updates.map(update => [update.id, update.updates]))
+                return {
+                    tasks: state.tasks.map(task => {
+                        const taskUpdates = updatesById.get(task.id)
+                        return taskUpdates ? { ...task, ...taskUpdates } : task
+                    })
+                }
+            }),
             setOutputPath: (category, path) => set((state) => ({
                 outputPaths: { ...state.outputPaths, [category]: path }
             })),

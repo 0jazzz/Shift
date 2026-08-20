@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
 import { X, Folder, Settings, HardDrive, Download, Check, AlertTriangle, RefreshCw, Monitor, ChevronDown } from 'lucide-react'
+import { useShallow } from 'zustand/react/shallow'
 import { useAppStore } from '../store/appStore'
 
 // ... existing interfaces ...
@@ -13,16 +14,16 @@ import { useAppStore } from '../store/appStore'
 
 function Section({ label, icon: Icon, children, tooltip, id }: { label: string, icon: any, children: React.ReactNode, tooltip: string, id?: string }) {
     return (
-        <div id={id} className="p-4 border-b border-[#1a1a1a]">
+        <section id={id} className="border-b border-white/[0.065] p-5">
             {/* Header with portal tooltip */}
             <PortalTooltip text={tooltip} placement="right">
-                <div className="flex items-center gap-2 text-neutral-500 mb-4 w-max cursor-help">
-                    <Icon className="w-3.5 h-3.5" />
+                <div className="mb-4 flex w-max cursor-help items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/35">
+                    <Icon className="h-3.5 w-3.5 text-violet-300/65" />
                     <span>{label}</span>
                 </div>
             </PortalTooltip>
             {children}
-        </div>
+        </section>
     )
 }
 
@@ -137,30 +138,46 @@ export default function SettingsDrawer() {
         uiScale,
         setUiScale,
         outputPaths
-    } = useAppStore()
+    } = useAppStore(useShallow(state => ({
+        isSettingsOpen: state.isSettingsOpen,
+        toggleSettings: state.toggleSettings,
+        setOutputPath: state.setOutputPath,
+        gpuPreference: state.gpuPreference,
+        setGpuPreference: state.setGpuPreference,
+        autoSaveArchive: state.autoSaveArchive,
+        toggleAutoSaveArchive: state.toggleAutoSaveArchive,
+        autoSaveLogs: state.autoSaveLogs,
+        toggleAutoSaveLogs: state.toggleAutoSaveLogs,
+        uiScale: state.uiScale,
+        setUiScale: state.setUiScale,
+        outputPaths: state.outputPaths,
+    })))
 
     const [dependencies, setDependencies] = useState<DependencyStatus[]>([])
     const [gpus, setGpus] = useState<GpuInfo[]>([])
     const [isRedownloading, setIsRedownloading] = useState<string | null>(null)
 
-    // Load dependencies and GPUs on mount
     useEffect(() => {
-        if (isSettingsOpen && window.electron?.invoke) {
-            const timer = setTimeout(() => {
-                window.electron.invoke<DependencyStatus[]>('checkDependencies').then(setDependencies)
-                window.electron.invoke<GpuInfo[]>('detectGpus').then(gpuList => {
-                    setGpus(gpuList)
-                    // If preference exists and is in list, use it. Otherwise default to first.
-                    if (gpuPreference && gpuList.some(g => g.name === gpuPreference)) {
-                        // Already set in store
-                    } else if (gpuList.length > 0 && !gpuPreference) {
-                        setGpuPreference(gpuList[0].name)
-                    }
-                })
-            }, 350)
-            return () => clearTimeout(timer)
+        if (!isSettingsOpen || !window.electron?.invoke) return
+        let cancelled = false
+
+        const loadHardware = async () => {
+            const [dependencyResult, gpuResult] = await Promise.all([
+                window.electron.invoke<DependencyStatus[]>('checkDependencies'),
+                window.electron.invoke<GpuInfo[]>('detectGpus'),
+            ])
+            if (cancelled) return
+
+            const dependencyList = Array.isArray(dependencyResult) ? dependencyResult : []
+            const gpuList = Array.isArray(gpuResult) ? gpuResult : []
+            setDependencies(dependencyList)
+            setGpus(gpuList)
+            if (gpuList.length > 0 && !gpuPreference) setGpuPreference(gpuList[0].name)
         }
-    }, [isSettingsOpen])
+
+        void loadHardware().catch(error => console.error('Failed to load settings data:', error))
+        return () => { cancelled = true }
+    }, [gpuPreference, isSettingsOpen, setGpuPreference])
 
     const handleRedownload = async (depName: string) => {
         if (!window.electron?.invoke) return
@@ -176,25 +193,30 @@ export default function SettingsDrawer() {
             {/* Backdrop */}
             <div
                 onClick={toggleSettings}
-                className={`fixed inset-0 bg-black/60 z-40 transition-opacity duration-200 ${
+                className={`fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px] transition-opacity duration-150 ${
                     isSettingsOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
                 }`}
             />
 
             {/* Drawer */}
             <div
-                className={`fixed right-0 top-0 h-full w-96 bg-[#0a0a0a] border-l border-[#1a1a1a] z-50 flex flex-col font-mono text-xs overflow-hidden shadow-2xl transition-transform duration-200 ease-out will-change-transform ${
+                className={`fixed right-0 top-0 z-50 flex h-full w-[420px] max-w-[92vw] flex-col overflow-hidden border-l border-white/[0.08] bg-[#101117]/[0.98] text-xs shadow-[0_0_80px_rgba(0,0,0,0.65)] transition-transform duration-150 ease-out will-change-transform ${
                     isSettingsOpen ? 'translate-x-0' : 'translate-x-full'
                 }`}
             >
                         {/* Header */}
-                        <div className="h-9 bg-[#111] border-b border-[#1a1a1a] flex items-center px-3 justify-between">
-                            <div className="flex items-center gap-2 text-neutral-400">
-                                <Settings className="w-3.5 h-3.5" />
-                                <span className="font-bold tracking-wider">SETTINGS://CONFIG</span>
+                        <div className="flex h-14 items-center justify-between border-b border-white/[0.07] bg-white/[0.018] px-4">
+                            <div className="flex items-center gap-3 text-white/70">
+                                <div className="grid h-8 w-8 place-items-center rounded-lg border border-violet-400/20 bg-violet-500/10">
+                                    <Settings className="h-3.5 w-3.5 text-violet-300" />
+                                </div>
+                                <div>
+                                    <span className="block text-[13px] font-semibold text-white/85">Settings</span>
+                                    <span className="mt-0.5 block text-[9px] uppercase tracking-[0.14em] text-white/25">Workspace preferences</span>
+                                </div>
                             </div>
-                            <button onClick={toggleSettings} className="p-1 hover:bg-white/5 rounded transition-colors">
-                                <X className="w-4 h-4 text-neutral-500 hover:text-white" />
+                            <button onClick={toggleSettings} className="icon-button" aria-label="Close settings">
+                                <X className="h-4 w-4" />
                             </button>
                         </div>
 
@@ -202,22 +224,23 @@ export default function SettingsDrawer() {
                         <div className="flex-1 overflow-y-auto custom-scrollbar">
 
                             {/* Archive & Logs Settings */}
-                            <Section label="OUTPUT_HANDLING" icon={Folder} tooltip="Configure how your history and logs are saved." id="tour-autosave-settings">
+                            <Section label="Output handling" icon={Folder} tooltip="Configure how your history and logs are saved." id="tour-autosave-settings">
                                 <div className="space-y-2">
                                     {/* Auto-Save Archive */}
-                                    <div className="flex items-center justify-between bg-[#111] border border-[#222] rounded p-3 group relative hover:border-blue-500/30 transition-colors">
+                                    <div className="group relative flex items-center justify-between rounded-xl border border-white/[0.07] bg-white/[0.025] p-3.5 transition-colors hover:border-white/[0.12] hover:bg-white/[0.04]">
                                         <div className="flex items-center gap-3">
-                                            <div className={`w-3 h-3 rounded-full ${autoSaveArchive ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]' : 'bg-neutral-700'}`} />
-                                            <span className="text-neutral-300">Auto-Save Archive</span>
+                                            <div className={`h-2 w-2 rounded-full ${autoSaveArchive ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.45)]' : 'bg-white/15'}`} />
+                                            <span className="text-white/65">Auto-save history</span>
                                         </div>
                                         <button
                                             onClick={toggleAutoSaveArchive}
-                                            className={`w-9 h-5 rounded-full relative transition-colors duration-300 ${autoSaveArchive ? 'bg-blue-600' : 'bg-neutral-800'}`}
+                                            className={`relative h-5 w-9 rounded-full transition-colors duration-150 ${autoSaveArchive ? 'bg-violet-500' : 'bg-white/10'}`}
                                         >
                                             <motion.div
                                                 initial={false}
                                                 animate={{ x: autoSaveArchive ? 16 : 0 }}
-                                                className="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow"
+                                                transition={{ duration: 0.14 }}
+                                                className="absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow"
                                             />
                                         </button>
                                         <div className="absolute top-full left-0 mt-2 px-2 py-1 bg-black border border-[#222] text-neutral-400 text-[10px] rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50 whitespace-nowrap">
@@ -226,19 +249,20 @@ export default function SettingsDrawer() {
                                     </div>
 
                                     {/* Auto-Save Logs */}
-                                    <div className="flex items-center justify-between bg-[#111] border border-[#222] rounded p-3 group relative hover:border-blue-500/30 transition-colors">
+                                    <div className="group relative flex items-center justify-between rounded-xl border border-white/[0.07] bg-white/[0.025] p-3.5 transition-colors hover:border-white/[0.12] hover:bg-white/[0.04]">
                                         <div className="flex items-center gap-3">
-                                            <div className={`w-3 h-3 rounded-full ${autoSaveLogs ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]' : 'bg-neutral-700'}`} />
-                                            <span className="text-neutral-300">Auto-Save Logs</span>
+                                            <div className={`h-2 w-2 rounded-full ${autoSaveLogs ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.45)]' : 'bg-white/15'}`} />
+                                            <span className="text-white/65">Auto-save logs</span>
                                         </div>
                                         <button
                                             onClick={toggleAutoSaveLogs}
-                                            className={`w-9 h-5 rounded-full relative transition-colors duration-300 ${autoSaveLogs ? 'bg-blue-600' : 'bg-neutral-800'}`}
+                                            className={`relative h-5 w-9 rounded-full transition-colors duration-150 ${autoSaveLogs ? 'bg-violet-500' : 'bg-white/10'}`}
                                         >
                                             <motion.div
                                                 initial={false}
                                                 animate={{ x: autoSaveLogs ? 16 : 0 }}
-                                                className="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow"
+                                                transition={{ duration: 0.14 }}
+                                                className="absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow"
                                             />
                                         </button>
                                         <div className="absolute top-full left-0 mt-2 px-2 py-1 bg-black border border-[#222] text-neutral-400 text-[10px] rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50 whitespace-nowrap">
@@ -249,7 +273,7 @@ export default function SettingsDrawer() {
                             </Section>
 
                             {/* Output Path Section */}
-                            <Section label="OUTPUT_PATHS" icon={Folder} tooltip="Set default directories for converted files by type." id="tour-output-paths">
+                            <Section label="Output folders" icon={Folder} tooltip="Set default directories for converted files by type." id="tour-output-paths">
                                 <div className="space-y-4">
                                     {(['video', 'audio', 'image', 'doc'] as const).map((type) => (
                                         <div key={type} className="space-y-1 group relative">
@@ -267,7 +291,7 @@ export default function SettingsDrawer() {
                                                     value={outputPaths[type]}
                                                     readOnly
                                                     placeholder={`Default: ../Converted Files/${type}`}
-                                                    className="flex-1 bg-[#111] border border-[#222] rounded px-3 py-2 text-neutral-300 placeholder-neutral-600 focus:outline-none focus:border-blue-500/50 transition-colors text-xs"
+                                                    className="min-w-0 flex-1 rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-2 text-xs text-white/55 placeholder-white/20 transition-colors focus:border-violet-400/35 focus:outline-none"
                                                 />
                                                 <button
                                                     onClick={async () => {
@@ -276,7 +300,7 @@ export default function SettingsDrawer() {
                                                             if (path) setOutputPath(type, path)
                                                         }
                                                     }}
-                                                    className="p-2 bg-[#111] border border-[#222] rounded hover:border-blue-500/50 transition-colors hover:text-white text-neutral-400"
+                                                    className="grid h-8 w-8 place-items-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-white/35 transition-colors hover:border-violet-400/30 hover:bg-violet-500/10 hover:text-violet-200"
                                                 >
                                                     <Folder className="w-3.5 h-3.5" />
                                                 </button>
@@ -288,10 +312,10 @@ export default function SettingsDrawer() {
                             </Section>
 
                             {/* UI Scale */}
-                            <Section label="UI_SCALE" icon={Monitor} tooltip="Adjust the size of the application interface." id="tour-ui-scale">
+                            <Section label="Interface scale" icon={Monitor} tooltip="Adjust the size of the application interface." id="tour-ui-scale">
                                 <div className="flex items-center justify-between mb-3">
                                     <span className="text-neutral-500 text-[10px]">Adjust Zoom</span>
-                                    <span className="text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded text-[10px]">
+                                    <span className="rounded bg-violet-500/10 px-2 py-0.5 text-[10px] text-violet-300">
                                         {uiScale.toFixed(1)}x
                                     </span>
                                 </div>
@@ -307,7 +331,7 @@ export default function SettingsDrawer() {
                                             setUiScale(val)
                                             window.electron?.send('toMain', { type: 'setZoom', scale: val })
                                         }}
-                                        className="w-full accent-blue-500 h-1 bg-[#222] rounded-lg appearance-none cursor-pointer"
+                                        className="h-1 w-full cursor-pointer appearance-none rounded-lg bg-white/10 accent-violet-500"
                                     />
                                     <Tooltip text="Drag to resize the application window content." />
                                 </div>
@@ -319,13 +343,13 @@ export default function SettingsDrawer() {
                             </Section>
 
                             {/* GPU Selection */}
-                            <Section label="GPU_ACCELERATION" icon={Monitor} tooltip="Select which Graphics Processing Unit to use." id="tour-gpu-settings">
+                            <Section label="GPU acceleration" icon={Monitor} tooltip="Select which Graphics Processing Unit to use." id="tour-gpu-settings">
                                 <div className="relative group">
                                     <div className="relative">
                                         <select
                                             value={gpuPreference || ''}
                                             onChange={(e) => setGpuPreference(e.target.value)}
-                                            className="w-full bg-[#111] border border-[#222] rounded px-3 py-2 text-neutral-300 focus:outline-none focus:border-blue-500/50 transition-colors cursor-pointer hover:bg-[#161616] appearance-none pr-8"
+                                            className="w-full cursor-pointer appearance-none rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2.5 pr-8 text-white/65 transition-colors hover:bg-white/[0.05] focus:border-violet-400/35 focus:outline-none"
                                         >
                                             {gpus.map((gpu, i) => (
                                                 <option 
@@ -357,12 +381,12 @@ export default function SettingsDrawer() {
                             </Section>
 
                             {/* Installed Dependencies */}
-                            <Section label="INSTALLED_DEPENDENCIES" icon={HardDrive} tooltip="Manage external tools." id="tour-dependencies">
+                            <Section label="Conversion engines" icon={HardDrive} tooltip="Manage external tools." id="tour-dependencies">
                                 <div className="space-y-2">
                                     {dependencies.map((dep) => (
                                         <div
                                             key={dep.name}
-                                            className="bg-[#111] border border-[#1a1a1a] rounded p-3 flex items-center gap-3 relative group"
+                                            className="group relative flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"
                                         >
                                             <div className={`w-6 h-6 rounded border flex items-center justify-center ${dep.found ? 'border-green-500/50 bg-green-500/10' : 'border-red-500/50 bg-red-500/10'
                                                 }`}>
@@ -399,7 +423,7 @@ export default function SettingsDrawer() {
                                 <PortalTooltip text="Global controls for all dependencies." placement="right" xOffset={-5}>
                                     <div className="flex items-center gap-2 text-neutral-500 mb-1 relative group w-max">
                                         <Download className="w-3.5 h-3.5" />
-                                        <span>DEPENDENCY_MANAGER</span>
+                                        <span>Engine management</span>
                                     </div>
                                 </PortalTooltip>
                                 <button
@@ -408,10 +432,10 @@ export default function SettingsDrawer() {
                                             if (!dep.found) handleRedownload(dep.name.toLowerCase())
                                         })
                                     }}
-                                    className="w-full bg-[#111] border border-[#222] rounded px-4 py-2.5 text-neutral-400 hover:text-white hover:border-blue-500/50 transition-colors flex items-center justify-center gap-2 text-xs group relative"
+                                    className="group relative flex w-full items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-2.5 text-xs text-white/45 transition-colors hover:border-violet-400/25 hover:bg-violet-500/10 hover:text-white/80"
                                 >
                                     <Download className="w-4 h-4" />
-                                    REINSTALL MISSING DEPENDENCIES
+                                    Reinstall missing engines
                                 </button>
 
                                 <button
@@ -424,17 +448,17 @@ export default function SettingsDrawer() {
                                             }
                                         }
                                     }}
-                                    className="w-full bg-red-500/10 border border-red-500/20 text-red-500 rounded px-4 py-2.5 hover:bg-red-500/20 hover:border-red-500/40 transition-colors flex items-center justify-center gap-2 text-xs group relative"
+                                    className="group relative flex w-full items-center justify-center gap-2 rounded-xl border border-rose-400/15 bg-rose-500/[0.07] px-4 py-2.5 text-xs text-rose-300/70 transition-colors hover:border-rose-400/25 hover:bg-rose-500/15 hover:text-rose-200"
                                 >
                                     <AlertTriangle className="w-4 h-4" />
-                                    DELETE ALL DEPENDENCIES
+                                    Remove all engines
                                 </button>
                             </div>
                         </div>
 
                         {/* Footer */}
-                        <div className="p-3 border-t border-[#1a1a1a] bg-[#080808]">
-                            <p className="text-neutral-600 text-center">Shift v1.0.0 | Windows</p>
+                        <div className="border-t border-white/[0.065] bg-black/10 p-3">
+                            <p className="text-center text-[9px] uppercase tracking-[0.16em] text-white/20">Shift 0.1 · Local conversion workspace</p>
                         </div>
             </div>
         </>

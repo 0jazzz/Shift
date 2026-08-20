@@ -1,7 +1,8 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AnimatePresence } from 'framer-motion'
-import TaskCard from './TaskCard'
+import { ChevronDown } from 'lucide-react'
 import type { Task } from '../store/appStore'
+import TaskCard from './TaskCard'
 
 interface TaskListProps {
     tasks: Task[]
@@ -10,40 +11,45 @@ interface TaskListProps {
     onEditMetadata: (id: string) => void
 }
 
+const PAGE_SIZE = 80
+
 export default function TaskList({ tasks, onRemove, onFormatChange, onEditMetadata }: TaskListProps) {
-    // Limit list rendering to 100 items to avoid DOM lag with thousands of files
-    const visibleTasks = useMemo(() => {
-        return tasks.slice(0, 100)
-    }, [tasks])
+    const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+    const visibleTasks = useMemo(() => tasks.slice(0, visibleCount), [tasks, visibleCount])
+
+    useEffect(() => {
+        if (tasks.length === 0) setVisibleCount(PAGE_SIZE)
+    }, [tasks.length])
+
+    const remaining = Math.max(0, tasks.length - visibleTasks.length)
 
     return (
-        <div className="flex-1 overflow-y-auto pr-1 -mr-1 custom-scrollbar flex flex-col gap-2">
-            <div className="space-y-2 pb-2">
-                <AnimatePresence mode="popLayout">
+        <div className="flex-1 overflow-y-auto p-2.5 custom-scrollbar sm:p-3">
+            <div className="space-y-2">
+                <AnimatePresence initial={false}>
                     {visibleTasks.map(task => (
                         <TaskCard
                             key={task.id}
-                            id={task.id}
-                            name={task.file.name}
-                            status={task.status}
-                            progress={task.progress}
-                            targetFormat={task.targetFormat}
-                            originalSize={task.originalSize}
-                            convertedSize={task.convertedSize}
-                            outputPath={task.outputPath}
-                            availableFormats={task.availableFormats}
-                            onRemove={() => onRemove(task.id)}
-                            onFormatChange={(fmt) => onFormatChange(task.id, fmt)}
-                            onEditMetadata={() => onEditMetadata(task.id)}
+                            task={task}
+                            onRemove={onRemove}
+                            onFormatChange={onFormatChange}
+                            onEditMetadata={onEditMetadata}
                         />
                     ))}
                 </AnimatePresence>
+
+                {remaining > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => setVisibleCount(count => count + PAGE_SIZE)}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-white/[0.08] bg-white/[0.02] py-3 text-xs text-white/35 transition-colors hover:border-white/[0.14] hover:bg-white/[0.04] hover:text-white/60"
+                    >
+                        <ChevronDown className="h-3.5 w-3.5" />
+                        Show {Math.min(PAGE_SIZE, remaining)} more
+                        <span className="text-white/20">({remaining} remaining)</span>
+                    </button>
+                )}
             </div>
-            {tasks.length > 100 && (
-                <div className="text-center py-2.5 text-neutral-500 font-mono text-[10px] bg-[#070707] border border-dashed border-[#1a1a1a] rounded text-neutral-400 select-none animate-pulse">
-                    + {tasks.length - 100} more files in queue...
-                </div>
-            )}
         </div>
     )
 }
