@@ -206,7 +206,10 @@ export default function SettingsDrawer() {
     return (
         <>
             {/* Backdrop */}
-            <div
+            <motion.div
+                initial={false}
+                animate={{ opacity: isSettingsOpen ? 1 : 0 }}
+                transition={{ duration: 0.18, ease: 'easeOut' }}
                 onClick={toggleSettings}
                 className={`settings-backdrop fixed inset-0 bg-black/60 z-40 ${
                     isSettingsOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
@@ -214,11 +217,15 @@ export default function SettingsDrawer() {
             />
 
             {/* Drawer */}
-            <div
+            <motion.div
                 data-settings-drawer
                 data-open={isSettingsOpen}
                 inert={!isSettingsOpen}
                 aria-hidden={!isSettingsOpen}
+                initial={false}
+                animate={{ x: isSettingsOpen ? 0 : 408 }}
+                transition={{ type: 'tween', duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                style={{ willChange: 'transform' }}
                 className="settings-drawer fixed inset-y-0 right-0 w-96 max-w-full bg-[#0a0a0a] border-l border-[#1a1a1a] z-50 flex flex-col font-mono text-xs overflow-hidden shadow-2xl"
             >
                         {/* Header */}
@@ -470,7 +477,7 @@ export default function SettingsDrawer() {
                         <div className="p-3 border-t border-[#1a1a1a] bg-[#080808]">
                             <p className="text-neutral-600 text-center">Shift v1.0.0 | Windows</p>
                         </div>
-            </div>
+            </motion.div>
         </>
     )
 }
