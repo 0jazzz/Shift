@@ -418,7 +418,7 @@ function App() {
         <div className="h-screen bg-black text-white flex flex-col select-none overflow-hidden font-sans">
             <Header />
 
-            <div className="flex-1 flex flex-col p-6 space-y-4 overflow-hidden">
+            <div className="flex-1 min-h-0 flex flex-col p-6 pb-16 space-y-4 overflow-hidden">
                 <HeroDropZone onFileDrop={handleFileDrop} />
 
                 {tasks.length > 0 && (
@@ -584,7 +584,7 @@ function App() {
 
             <SettingsDrawer />
 
-            {!showSplash && (
+            {!showSplash && hasCompletedOnboarding && (
                 <div className="fixed bottom-4 right-4 z-[9998] flex max-w-[calc(100vw-2rem)] flex-wrap justify-end gap-2">
                     <button
                         onClick={replayOnboarding}

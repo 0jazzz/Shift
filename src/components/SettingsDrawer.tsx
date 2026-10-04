@@ -208,31 +208,32 @@ export default function SettingsDrawer() {
             {/* Backdrop */}
             <div
                 onClick={toggleSettings}
-                className={`fixed inset-0 bg-black/60 z-40 transition-opacity duration-100 ${
+                className={`settings-backdrop fixed inset-0 bg-black/60 z-40 ${
                     isSettingsOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
                 }`}
             />
 
             {/* Drawer */}
             <div
+                data-settings-drawer
+                data-open={isSettingsOpen}
+                inert={!isSettingsOpen}
                 aria-hidden={!isSettingsOpen}
-                className={`fixed inset-y-0 right-0 w-96 max-w-full bg-[#0a0a0a] border-l border-[#1a1a1a] z-50 flex flex-col font-mono text-xs overflow-hidden shadow-2xl transition-transform duration-100 ease-out will-change-transform ${
-                    isSettingsOpen ? 'visible translate-x-0' : 'invisible translate-x-full pointer-events-none'
-                }`}
+                className="settings-drawer fixed inset-y-0 right-0 w-96 max-w-full bg-[#0a0a0a] border-l border-[#1a1a1a] z-50 flex flex-col font-mono text-xs overflow-hidden shadow-2xl"
             >
                         {/* Header */}
-                        <div className="h-9 bg-[#111] border-b border-[#1a1a1a] flex items-center px-3 justify-between">
+                        <div className="h-10 shrink-0 bg-[#111] border-b border-[#1a1a1a] flex items-center px-4 justify-between">
                             <div className="flex items-center gap-2 text-neutral-400">
                                 <Settings className="w-3.5 h-3.5" />
                                 <span className="font-bold tracking-wider">SETTINGS://CONFIG</span>
                             </div>
-                            <button onClick={toggleSettings} className="p-1 hover:bg-white/5 rounded transition-colors">
+                            <button aria-label="Close settings" onClick={toggleSettings} className="p-1.5 hover:bg-white/5 rounded transition-colors">
                                 <X className="w-4 h-4 text-neutral-500 hover:text-white" />
                             </button>
                         </div>
 
                         {/* Content */}
-                        <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
+                        <div data-settings-scroll className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
 
                             {/* Archive & Logs Settings */}
                             <Section label="OUTPUT_HANDLING" icon={Folder} tooltip="Configure how your history and logs are saved." id="tour-autosave-settings">
@@ -300,7 +301,7 @@ export default function SettingsDrawer() {
                                                     value={outputPaths[type]}
                                                     readOnly
                                                     placeholder={`Default: ../Converted Files/${type}`}
-                                                    className="flex-1 bg-[#111] border border-[#222] rounded px-3 py-2 text-neutral-300 placeholder-neutral-600 focus:outline-none focus:border-blue-500/50 transition-colors text-xs"
+                                                    className="flex-1 min-w-0 bg-[#111] border border-[#222] rounded px-3 py-2 text-neutral-300 placeholder-neutral-600 focus:outline-none focus:border-blue-500/50 transition-colors text-xs"
                                                 />
                                                 <button
                                                     onClick={async () => {
