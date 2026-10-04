@@ -9,6 +9,7 @@ pub mod conversion_graph;
 pub mod downloader;
 pub mod engine;
 pub mod metadata;
+mod preview;
 
 #[derive(Serialize)]
 struct DependencyStatus {
@@ -539,6 +540,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            preview::read_image_preview,
             check_dependencies,
             get_missing_dependencies,
             detect_gpus,

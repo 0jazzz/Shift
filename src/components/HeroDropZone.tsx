@@ -26,7 +26,7 @@ export default function HeroDropZone({ onFileDrop }: HeroDropZoneProps) {
         setIsDragging(false)
         // Handled by native window listener in App.tsx to avoid duplicate entries in desktop.
         // Keep fallback only for browser-only environments to pass compilation checks.
-        if (!window.electron && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        if (!('__TAURI_INTERNALS__' in window) && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
             onFileDrop?.(e.dataTransfer.files)
         }
     }, [onFileDrop])
@@ -77,6 +77,7 @@ export default function HeroDropZone({ onFileDrop }: HeroDropZoneProps) {
                 type="file"
                 multiple
                 className="hidden"
+                onClick={event => event.stopPropagation()}
                 onChange={(event) => {
                     if (event.target.files?.length) void onFileDrop?.(event.target.files)
                     event.target.value = ''

@@ -191,7 +191,7 @@ function App() {
 
         const newTasks: Task[] = incoming.map(({ file, path }) => ({
             id: crypto.randomUUID(),
-            file: { name: file.name, path },
+            file: { name: file.name, path, browserFile: file instanceof File ? file : undefined },
             status: 'ready',
             progress: 0,
             targetFormat: 'Select',
@@ -422,11 +422,12 @@ function App() {
                 <HeroDropZone onFileDrop={handleFileDrop} />
 
                 {tasks.length > 0 && (
-                    <div className="flex items-center justify-between px-6 py-4 border-b border-[#1a1a1a] bg-[#111] rounded-t-xl border-x">
+                    <section className="flex-1 min-h-0 flex flex-col rounded-xl border border-[#242424] bg-[#0a0a0a]/50 overflow-hidden" aria-label="Conversion queue">
+                    <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-4 border-b border-[#242424] bg-[#111] shrink-0">
                         <div className="flex items-center gap-4">
                             <div className="flex items-center gap-2">
                                 <span className="font-bold tracking-wider text-neutral-300 text-xs text-nowrap">CONVERSION_QUEUE</span>
-                                <span className="text-neutral-600 text-xs text-nowrap">({tasks.length} tasks)</span>
+                                <span className="text-neutral-500 text-xs text-nowrap">({tasks.length} {tasks.length === 1 ? 'file' : 'files'})</span>
                             </div>
 
                             <div className="h-4 w-px bg-neutral-800" />
@@ -435,12 +436,12 @@ function App() {
                                 <button
                                     onClick={removeAllTasks}
                                     disabled={isConverting}
-                                    className={`flex items-center gap-2 text-[10px] font-medium transition-colors ${isConverting
+                                    className={`h-10 px-2 rounded flex items-center gap-2 text-xs font-medium transition-colors ${isConverting
                                         ? 'text-neutral-600 cursor-not-allowed'
                                         : 'text-neutral-500 hover:text-red-400'
                                         }`}
                                 >
-                                    <Trash2 className="w-3 h-3" />
+                                    <Trash2 className="w-4 h-4" />
                                     <span>CLEAR ALL</span>
                                 </button>
                                 {isConverting && (
@@ -469,21 +470,18 @@ function App() {
                                     <div className="h-4 w-px bg-neutral-800" />
                                     <button
                                         onClick={clearCompleted}
-                                        className="p-2 rounded hover:bg-white/5 text-neutral-500 hover:text-white transition-colors"
+                                        className="queue-icon-button"
+                                        aria-label="Clear completed files"
                                         title="Clear Completed"
                                     >
-                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <Trash2 className="w-4 h-4" />
                                     </button>
                                 </>
                             )}
                         </div>
                     </div>
-                )}
-
-                {tasks.length > 0 && (
-                    <div className="flex-1 min-h-0 border-x border-b border-[#1a1a1a] rounded-b-xl bg-[#0a0a0a]/50 overflow-hidden flex flex-col">
                         <TaskList tasks={tasks} onRemove={removeTask} onFormatChange={handleFormatChange} onEditMetadata={setEditingTask} />
-                    </div>
+                    </section>
                 )}
 
                 {tasks.length > 0 && (

@@ -3,7 +3,7 @@ import { persist } from 'zustand/middleware'
 
 export interface Task {
     id: string
-    file: { name: string; path: string }
+    file: { name: string; path: string; browserFile?: File }
     status: 'ready' | 'converting' | 'done' | 'error'
     progress: number
     targetFormat: string
