@@ -8,6 +8,7 @@ use tauri::Manager;
 pub mod conversion_graph;
 pub mod downloader;
 pub mod engine;
+mod exports;
 pub mod metadata;
 mod preview;
 
@@ -272,15 +273,12 @@ async fn detect_gpus() -> Vec<GpuInfo> {
 }
 
 #[tauri::command]
-fn get_target_formats(_ext: String) -> Vec<String> {
-    vec![
-        "MP4".to_string(),
-        "MKV".to_string(),
-        "MP3".to_string(),
-        "JPG".to_string(),
-        "PNG".to_string(),
-        "PDF".to_string(),
-    ]
+fn get_target_formats(ext: String) -> Vec<String> {
+    conversion_graph::ConversionGraph::new()
+        .get_targets(&ext)
+        .into_iter()
+        .map(|format| format.to_uppercase())
+        .collect()
 }
 
 #[tauri::command]
@@ -312,7 +310,13 @@ fn show_item_in_folder(path: String) {
 }
 
 #[tauri::command]
-fn start_conversion(payload: serde_json::Value, window: tauri::Window) -> serde_json::Value {
+async fn start_conversion(payload: serde_json::Value, window: tauri::Window) -> serde_json::Value {
+    tauri::async_runtime::spawn_blocking(move || start_conversion_sync(payload, window))
+        .await
+        .unwrap_or_else(|error| serde_json::json!({ "success": false, "error": error.to_string() }))
+}
+
+fn start_conversion_sync(payload: serde_json::Value, window: tauri::Window) -> serde_json::Value {
     match serde_json::from_value::<crate::engine::ConversionTask>(payload) {
         Ok(task) => {
             let task_id = task.task_id.clone();
@@ -328,9 +332,7 @@ fn start_conversion(payload: serde_json::Value, window: tauri::Window) -> serde_
                             "outputPath": out_path.to_string_lossy()
                         }),
                     );
-                    let size = std::fs::metadata(&out_path)
-                        .map(|m| m.len())
-                        .unwrap_or(0);
+                    let size = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
                     serde_json::json!({
                         "success": true,
                         "outputPath": out_path.to_string_lossy(),
@@ -407,10 +409,74 @@ fn select_folder() -> Option<String> {
 }
 
 #[tauri::command]
-fn save_silent(payload: serde_json::Value) -> serde_json::Value {
-    // Real implementation would save to file
-    println!("Saving silently: {:?}", payload);
-    serde_json::json!({ "success": true })
+async fn save_silent(app: tauri::AppHandle, payload: serde_json::Value) -> serde_json::Value {
+    let result = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, String> {
+        let kind = payload
+            .get("type")
+            .and_then(|value| value.as_str())
+            .ok_or("Missing export type")?;
+        let content = payload
+            .get("content")
+            .and_then(|value| value.as_str())
+            .ok_or("Missing export content")?;
+        let directory = app
+            .path()
+            .document_dir()
+            .or_else(|_| app.path().home_dir())
+            .map_err(|error| error.to_string())?
+            .join("Shift Exports");
+        exports::save(&directory, kind, content)
+    })
+    .await;
+    match result {
+        Ok(Ok(path)) => serde_json::json!({"success": true, "path": path}),
+        Ok(Err(error)) => serde_json::json!({"success": false, "error": error}),
+        Err(error) => serde_json::json!({"success": false, "error": error.to_string()}),
+    }
+}
+
+#[tauri::command]
+async fn read_metadata(path: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = std::fs::canonicalize(path).map_err(|error| error.to_string())?;
+        let metadata =
+            if let Some(binary) = find_binary(&["exiftool.exe", "exiftool"], &["exiftool"]) {
+                metadata::read_with_exiftool(&path, &binary)?
+            } else if metadata::is_likely_media(&path) {
+                let binary = find_binary(&["ffprobe.exe", "ffprobe"], &["ffprobe"])
+                    .ok_or("FFprobe or ExifTool is required to read media metadata")?;
+                metadata::read_with_ffprobe(&path, &binary)?
+            } else {
+                return Err("ExifTool is required to read image and document metadata".into());
+            };
+        let mut value = serde_json::to_value(metadata).map_err(|error| error.to_string())?;
+        value
+            .as_object_mut()
+            .unwrap()
+            .retain(|_, value| !value.is_null());
+        Ok(value)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn write_metadata(
+    file_path: String,
+    metadata: metadata::FileMetadata,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = std::fs::canonicalize(file_path).map_err(|error| error.to_string())?;
+        if !path.is_file() {
+            return Err("Choose a regular file".into());
+        }
+        let binary = find_binary(&["exiftool.exe", "exiftool"], &["exiftool"])
+            .ok_or("ExifTool is required to edit original-file metadata")?;
+        metadata::write_with_exiftool(&path, &metadata, &binary)?;
+        Ok(serde_json::json!({"success":true}))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -458,7 +524,8 @@ fn initialize_output_directories(app: tauri::AppHandle) -> Result<InitStatus, St
 
     let app_config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     if !app_config_dir.exists() {
-        std::fs::create_dir_all(&app_config_dir).map_err(|e| format!("Failed to create config dir: {}", e))?;
+        std::fs::create_dir_all(&app_config_dir)
+            .map_err(|e| format!("Failed to create config dir: {}", e))?;
     }
     let flag_file = app_config_dir.join("init_flag.txt");
 
@@ -483,15 +550,18 @@ fn initialize_output_directories(app: tauri::AppHandle) -> Result<InitStatus, St
 
         for sub in &subdirs {
             let path = converted_files_dir.join(sub);
-            std::fs::create_dir_all(&path).map_err(|e| format!("Failed to create output subdirectory {}: {}", sub, e))?;
+            std::fs::create_dir_all(&path)
+                .map_err(|e| format!("Failed to create output subdirectory {}: {}", sub, e))?;
         }
 
         if !previously_initialized {
-            std::fs::write(&flag_file, "initialized").map_err(|e| format!("Failed to write initialization flag: {}", e))?;
+            std::fs::write(&flag_file, "initialized")
+                .map_err(|e| format!("Failed to write initialization flag: {}", e))?;
         }
     }
 
-    let paths = subdirs.iter()
+    let paths = subdirs
+        .iter()
         .map(|sub| converted_files_dir.join(sub).to_string_lossy().into_owned())
         .collect();
 
@@ -514,13 +584,13 @@ fn open_default_file_manager() -> Result<(), String> {
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .map_err(|e| format!("Could not resolve user home directory: {}", e))?;
-    
+
     #[cfg(target_os = "linux")]
     let _ = std::process::Command::new("xdg-open").arg(home).spawn();
-    
+
     #[cfg(target_os = "windows")]
     let _ = std::process::Command::new("explorer").arg(home).spawn();
-    
+
     Ok(())
 }
 
@@ -550,6 +620,8 @@ pub fn run() {
             delete_all_dependencies,
             select_folder,
             save_silent,
+            read_metadata,
+            write_metadata,
             window_minimize,
             window_maximize,
             window_close,

@@ -68,6 +68,7 @@ export default function ArchivePanel() {
 
         if (window.electron?.invoke) {
             const result = await window.electron.invoke('saveSilent', { type: 'archive', content: text })
+            useAppStore.getState().addLog(result?.success ? `Archive saved: ${result.path}` : `Could not save archive: ${result?.error || 'Unknown error'}`)
             if (result.success) {
                 // Could show a toast here, for now maybe just console or small indication
                 // The requirements didn't specify a complex UI for success, just silent.

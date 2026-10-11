@@ -123,9 +123,13 @@ window.electron = {
       }
       if (channel === "saveSilent")
         return await invoke("save_silent", { payload: args[0] });
+      if (channel === "readMetadata")
+        return await invoke("read_metadata", { path: args[0] });
+      if (channel === "writeMetadata")
+        return await invoke("write_metadata", { filePath: args[0].filePath, metadata: args[0].metadata });
 
       console.log(`[UNMAPPED IPC] ${channel}`, args);
-      return { success: true };
+      return { success: false, error: `Unsupported action: ${channel}` };
     } catch (error) {
       console.error(`[TAURI IPC ERROR] ${channel}:`, error);
       // Return empty arrays to prevent mapping crashes

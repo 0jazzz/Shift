@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import TaskCard from './TaskCard'
 import type { Task } from '../store/appStore'
 
@@ -14,18 +14,19 @@ const TaskRow = memo(function TaskRow({ task, onRemove, onFormatChange, onEditMe
     return <TaskCard id={task.id} name={task.file.name} filePath={task.file.path} browserFile={task.file.browserFile}
         status={task.status} progress={task.progress} targetFormat={task.targetFormat}
         originalSize={task.originalSize} convertedSize={task.convertedSize}
-        outputPath={task.outputPath} availableFormats={task.availableFormats}
+        outputPath={task.outputPath} availableFormats={task.availableFormats} conversionError={task.error}
         onRemove={() => onRemove(task.id)} onFormatChange={format => onFormatChange(task.id, format)}
         onEditMetadata={() => onEditMetadata(task.id)} />
 })
 
 export default function TaskList({ tasks, ...actions }: TaskListProps) {
+    const [visibleCount, setVisibleCount] = useState(100)
     return (
         <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-3 custom-scrollbar flex flex-col gap-3">
             <div className="space-y-3">
-                {tasks.slice(0, 100).map(task => <TaskRow key={task.id} task={task} {...actions} />)}
+                {tasks.slice(0, visibleCount).map(task => <TaskRow key={task.id} task={task} {...actions} />)}
             </div>
-            {tasks.length > 100 && <div className="text-center py-3 text-neutral-500 text-xs">+ {tasks.length - 100} more files in queue</div>}
+            {tasks.length > visibleCount && <button className="text-center py-3 text-neutral-400 hover:text-white text-xs" onClick={() => setVisibleCount(count => count + 100)}>Show next {Math.min(100, tasks.length - visibleCount)} files · {tasks.length - visibleCount} remaining</button>}
         </div>
     )
 }

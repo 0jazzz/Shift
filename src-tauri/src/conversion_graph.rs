@@ -15,6 +15,27 @@ pub struct Edge {
     pub converter: String, // "ffmpeg", "imagemagick", "pandoc", "libreoffice", "python", "xpdf"
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn target_lists_are_deliberate_sorted_and_case_insensitive() {
+        let graph = ConversionGraph::new();
+        let targets = graph.get_targets("PNG");
+        assert!(targets.contains(&"jpg".into()));
+        for invalid in ["png", "mp3", "mp4", "svg"] {
+            assert!(!targets.contains(&invalid.into()));
+        }
+        assert!(targets.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(graph.get_targets("unknown").is_empty());
+        assert!(!graph.get_targets("gif").contains(&"mp3".into()));
+        assert_eq!(
+            graph.find_path("doc", "docx").unwrap()[0].converter,
+            "libreoffice"
+        );
+    }
+}
+
 pub struct ConversionGraph {
     // A map from source format (e.g., "docx") to list of possible target edges (e.g., [{"target": "pdf", "converter": "libreoffice"}])
     pub adjacency_list: HashMap<String, Vec<Edge>>,
@@ -53,7 +74,7 @@ impl ConversionGraph {
 
         // Video to Audio (extract)
         let audio_formats = vec!["mp3", "wav", "aac", "flac", "ogg", "m4a"];
-        for video in &video_formats {
+        for video in video_formats.iter().filter(|format| **format != "gif") {
             for audio in &audio_formats {
                 self.add_edge(video, audio, "ffmpeg");
             }
@@ -70,26 +91,41 @@ impl ConversionGraph {
 
         // Image formats (ImageMagick)
         let image_formats = vec![
-            "jpg", "jpeg", "png", "webp", "gif", "bmp", "tiff", "ico", "svg",
+            "jpg", "jpeg", "png", "webp", "gif", "bmp", "tiff", "tif", "ico", "svg", "avif",
+            "heic", "heif",
         ];
         for src in &image_formats {
             for dst in &image_formats {
-                if src != dst {
+                if src != dst && !matches!(*dst, "svg" | "heic" | "heif") {
                     self.add_edge(src, dst, "imagemagick");
                 }
             }
         }
 
         // Document formats (Pandoc & LibreOffice)
-        let doc_formats = vec!["docx", "doc", "odt", "rtf", "txt", "html", "md"];
+        let doc_formats = vec!["docx", "doc", "odt", "rtf", "txt", "html", "md", "epub"];
         for src in &doc_formats {
             for dst in &doc_formats {
-                if src != dst {
-                    self.add_edge(src, dst, "pandoc");
+                if src != dst && *dst != "doc" {
+                    if matches!(*src, "doc" | "rtf") {
+                        if matches!(*dst, "docx" | "odt" | "rtf" | "txt" | "html") {
+                            self.add_edge(src, dst, "libreoffice");
+                        }
+                    } else {
+                        self.add_edge(src, dst, "pandoc");
+                    }
                 }
             }
             // To PDF via LibreOffice
-            self.add_edge(src, "pdf", "libreoffice");
+            self.add_edge(
+                src,
+                "pdf",
+                if matches!(*src, "md" | "epub") {
+                    "pandoc"
+                } else {
+                    "libreoffice"
+                },
+            );
         }
 
         // PDF to images (ImageMagick)
@@ -153,29 +189,18 @@ impl ConversionGraph {
 
     pub fn get_targets(&self, source: &str) -> Vec<String> {
         let src_lower = source.to_lowercase();
-        let mut reachable = HashSet::new();
-        let mut visited = HashSet::new();
-        let mut queue = VecDeque::new();
-        queue.push_back(src_lower);
-
-        while let Some(node) = queue.pop_front() {
-            if visited.contains(&node) {
-                continue;
-            }
-            visited.insert(node.clone());
-
-            if let Some(edges) = self.adjacency_list.get(&node) {
-                for edge in edges {
-                    reachable.insert(edge.target.clone());
-                    if !visited.contains(&edge.target) {
-                        queue.push_back(edge.target.clone());
-                    }
-                }
-            }
-        }
-
-        let mut result: Vec<String> = reachable.into_iter().collect();
+        // Only advertise deliberate conversion routes. Transitive reachability
+        // wrongly advertised PNG -> GIF -> MP4 -> MP3 as an image conversion.
+        let mut result: Vec<String> = self
+            .adjacency_list
+            .get(&src_lower)
+            .into_iter()
+            .flatten()
+            .filter(|edge| edge.target != src_lower)
+            .map(|edge| edge.target.clone())
+            .collect();
         result.sort();
+        result.dedup();
         result
     }
 }

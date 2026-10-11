@@ -11,6 +11,7 @@ export interface Task {
     convertedSize?: number
     outputPath?: string
     availableFormats?: string[]
+    error?: string
     metadata?: Record<string, string>
 }
 

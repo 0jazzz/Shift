@@ -7,7 +7,7 @@ interface TaskCardProps {
     id: string; name: string; filePath: string; browserFile?: File
     status: 'ready' | 'converting' | 'done' | 'error'
     progress: number; targetFormat: string; originalSize: number
-    convertedSize?: number; outputPath?: string; availableFormats?: string[]
+    convertedSize?: number; outputPath?: string; availableFormats?: string[]; conversionError?: string
     onRemove: () => void; onFormatChange: (format: string) => void; onEditMetadata: () => void
 }
 const formatBytes = (bytes: number) => {
@@ -15,17 +15,7 @@ const formatBytes = (bytes: number) => {
     const i = Math.min(4, Math.floor(Math.log(bytes) / Math.log(1024)))
     return `${Number((bytes / 1024 ** i).toFixed(2))} ${['B', 'KB', 'MB', 'GB', 'TB'][i]}`
 }
-const getSmartFormats = (name: string) => {
-    const ext = name.split('.').pop()?.toLowerCase() || ''
-    if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'wmv', 'flv'].includes(ext)) return ['MP4', 'MKV', 'AVI', 'MOV', 'WEBM', 'WMV', 'FLV', 'GIF', 'MP3', 'WAV', 'AAC', 'FLAC', 'OGG', 'M4A']
-    if (['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'wma'].includes(ext)) return ['MP3', 'WAV', 'AAC', 'FLAC', 'OGG', 'M4A']
-    if (isImage(name)) return ['JPG', 'PNG', 'WEBP', 'GIF', 'BMP', 'TIFF', 'ICO', 'SVG']
-    if (ext === 'pdf') return ['DOCX', 'TXT', 'PNG', 'JPG']
-    if (['docx', 'doc', 'odt', 'rtf', 'txt', 'md', 'html', 'epub'].includes(ext)) return ['PDF', 'DOCX', 'TXT', 'HTML', 'MD', 'ODT', 'RTF', 'EPUB']
-    return ['MP4', 'MP3', 'JPG', 'PNG', 'PDF', 'DOCX']
-}
-
-function TaskCard({ name, filePath, browserFile, status, progress, targetFormat, originalSize, convertedSize, outputPath, availableFormats, onRemove, onFormatChange, onEditMetadata }: TaskCardProps) {
+function TaskCard({ name, filePath, browserFile, status, progress, targetFormat, originalSize, convertedSize, outputPath, availableFormats, conversionError, onRemove, onFormatChange, onEditMetadata }: TaskCardProps) {
     const [previewOpen, setPreviewOpen] = useState(false)
     const [visible, setVisible] = useState(false)
     const [imageFailed, setImageFailed] = useState(false)
@@ -40,7 +30,7 @@ function TaskCard({ name, filePath, browserFile, status, progress, targetFormat,
     useEffect(() => setImageFailed(false), [url])
     const ext = name.split('.').pop()?.toUpperCase() || 'FILE'
     const Icon = image ? FileImage : /\.(mp4|mkv|avi|mov|webm)$/i.test(name) ? FileVideo : /\.(mp3|wav|flac|aac|ogg|m4a)$/i.test(name) ? FileAudio : FileText
-    const formats = availableFormats?.length ? availableFormats : getSmartFormats(name)
+    const formats = availableFormats ?? []
     const difference = originalSize > 0 && convertedSize !== undefined ? Math.round((convertedSize - originalSize) / originalSize * 100) : null
     return (
         <article ref={row} className="queue-card" aria-label={name}>
@@ -61,10 +51,12 @@ function TaskCard({ name, filePath, browserFile, status, progress, targetFormat,
                             </span>
                         </div>
                         {image && (error || imageFailed) && <p className="mt-1 text-[11px] text-neutral-500">Preview unavailable · conversion is still available</p>}
+                        {conversionError && <p role="alert" className="mt-1 text-xs text-red-400 break-words">{conversionError}</p>}
+                        {!conversionError && availableFormats?.length === 0 && <p className="mt-1 text-xs text-neutral-500">No supported conversions for this file type.</p>}
                     </div>
                 </div>
                 <div className="queue-controls">
-                    <div className="queue-format"><span className="source-format">{ext}</span><ArrowRight size={14} className="text-neutral-600 shrink-0" /><SmartDropdown value={targetFormat} options={formats} onChange={onFormatChange} label={`Output format for ${name}`} disabled={status === 'converting' || status === 'done'} /></div>
+                    <div className="queue-format"><span className="source-format">{ext}</span><ArrowRight size={14} className="text-neutral-600 shrink-0" /><SmartDropdown value={availableFormats === undefined ? 'Loading…' : targetFormat} options={formats} onChange={onFormatChange} label={`Output format for ${name}`} disabled={!formats.length || status === 'converting' || status === 'done'} /></div>
                     <div className="queue-actions">
                         {status === 'done' && outputPath && <button className="queue-folder-button" onClick={() => window.electron?.send('toMain', { type: 'openFile', path: outputPath })} title="Open output folder" aria-label={`Open output folder for ${name}`}><FolderOpen size={18} /><span>Open folder</span></button>}
                         {status === 'ready' && <button className="queue-icon-button" onClick={onEditMetadata} title="Edit metadata" aria-label={`Edit metadata for ${name}`}><FilePenLine size={18} /></button>}

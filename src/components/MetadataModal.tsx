@@ -53,6 +53,7 @@ export default function MetadataModal() {
     const [metadata, setMetadata] = useState<FileMetadata>({})
     const [initialMetadata, setInitialMetadata] = useState<Record<string, string>>({})
     const [isLoading, setIsLoading] = useState(true)
+    const [metadataError, setMetadataError] = useState<string | null>(null)
     const [isSaving, setIsSaving] = useState(false)
     const [saveMode, setSaveMode] = useState<'original' | 'conversion' | null>(null)
     const [tagSearch, setTagSearch] = useState('')
@@ -62,11 +63,15 @@ export default function MetadataModal() {
 
         let mounted = true
         setIsLoading(true)
+        setMetadataError(null)
+        setMetadata(task.metadata || {})
+        setInitialMetadata(task.metadata || {})
         setTagSearch('')
 
         // Load existing metadata from file
         window.electron.invoke('readMetadata', task.file.path)
             .then((data: FileMetadata) => {
+                if ((data as unknown as { success?: boolean }).success === false) throw new Error(data.error || 'Metadata could not be read')
                 if (mounted) {
                     // Merge with any staged metadata in the task
                     const merged = { ...data, ...(task.metadata || {}) }
@@ -84,7 +89,7 @@ export default function MetadataModal() {
             })
             .catch((err: any) => {
                 console.error('Failed to read metadata', err)
-                if (mounted) setIsLoading(false)
+                if (mounted) { setIsLoading(false); setMetadataError(err.message || 'Metadata could not be read') }
             })
 
         return () => { mounted = false }
@@ -102,7 +107,7 @@ export default function MetadataModal() {
         const clean: Record<string, string> = {}
         Object.entries(metadata).forEach(([key, value]) => {
             if (value !== undefined && value !== null) {
-                if (!isReadOnlyKey(key)) {
+                if (!isReadOnlyKey(key) && (value !== initialMetadata[key] || task.metadata?.[key] !== undefined)) {
                     clean[key] = value
                 }
             }
@@ -138,15 +143,17 @@ export default function MetadataModal() {
             const cleanMetadata = getCleanMetadata()
             logChanges(cleanMetadata)
 
-            await window.electron.invoke('writeMetadata', {
+            const result = await window.electron.invoke('writeMetadata', {
                 filePath: task.file.path,
                 metadata: cleanMetadata
             })
+            if (!result?.success) throw new Error(result?.error || 'Metadata could not be saved')
             addLog(`METADATA: Updated original file ${task.file.name}`)
             // Also update the staged metadata to match
             updateTask(task.id, { metadata: cleanMetadata })
             handleClose()
         } catch (error: any) {
+            setMetadataError(error.message || 'Metadata could not be saved')
             addLog(`ERROR: Failed to write metadata - ${error.message}`)
         } finally {
             setIsSaving(false)
@@ -199,7 +206,6 @@ export default function MetadataModal() {
                     value: metadata[k] || ''
                 }
             })
-
         const search = tagSearch.trim().toLowerCase()
         const filtered = search.length === 0
             ? entries
@@ -346,6 +352,7 @@ export default function MetadataModal() {
 
                 {/* Content */}
                 <div className="p-6 overflow-y-auto custom-scrollbar flex-1 space-y-8">
+                    {metadataError && <p role="alert" className="text-sm text-amber-400">{metadataError}</p>}
                     {isLoading ? (
                         <div className="flex flex-col items-center justify-center py-16 text-neutral-500 gap-4">
                             <div className="relative">

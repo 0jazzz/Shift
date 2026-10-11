@@ -20,7 +20,12 @@ const MetadataModal = lazy(() => import('./components/MetadataModal'))
 type InitNotice = { type: 'info' | 'warning'; message: string }
 type ProgressUpdate = { id: string; updates: Partial<Task> }
 
-const fallbackFormats = ['MP4', 'MKV', 'MP3', 'JPG', 'PNG', 'PDF', 'DOCX']
+const outputCategory = (format: string): 'video' | 'audio' | 'image' | 'doc' => {
+    if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'wmv', 'flv'].includes(format)) return 'video'
+    if (['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a'].includes(format)) return 'audio'
+    if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tiff', 'tif', 'ico', 'avif'].includes(format)) return 'image'
+    return 'doc'
+}
 
 function App() {
     const {
@@ -66,6 +71,8 @@ function App() {
     const [onboardingKey, setOnboardingKey] = useState(0)
 
     const shouldStop = useRef(false)
+    const conversionRunning = useRef(false)
+    const activeTaskId = useRef<string | null>(null)
     const pausedRef = useRef(false)
     const pauseResolver = useRef<(() => void) | null>(null)
     const activeBatchIds = useRef<Set<string>>(new Set())
@@ -76,7 +83,7 @@ function App() {
         (stats, task) => {
             stats[task.status] += 1
             stats.totalBytes += task.originalSize || 0
-            if ((task.status === 'ready' || task.status === 'error') && task.targetFormat !== 'Select') {
+            if ((task.status === 'ready' || task.status === 'error') && task.availableFormats?.includes(task.targetFormat)) {
                 stats.configured += 1
             }
             return stats
@@ -96,9 +103,9 @@ function App() {
         const pending = tasks.filter(task => task.status === 'ready' || task.status === 'error')
         if (pending.length < 2) return []
 
-        let common = pending[0].availableFormats?.length ? pending[0].availableFormats : fallbackFormats
+        let common = pending[0].availableFormats ?? []
         for (let index = 1; index < pending.length; index += 1) {
-            const formats = pending[index].availableFormats?.length ? pending[index].availableFormats! : fallbackFormats
+            const formats = pending[index].availableFormats ?? []
             common = common.filter(format => formats.includes(format))
         }
         return common
@@ -130,10 +137,10 @@ function App() {
                 const status = await window.electron?.invoke<{ first_run: boolean; recreated: boolean; paths: string[] }>('initializeOutputDirectories')
                 if (cancelled || !status?.paths || status.paths.length < 4) return
 
-                setOutputPath('video', status.paths[0])
-                setOutputPath('audio', status.paths[1])
-                setOutputPath('image', status.paths[2])
-                setOutputPath('doc', status.paths[3])
+                const categories = ['video', 'audio', 'image', 'doc'] as const
+                categories.forEach((category, index) => {
+                    if (!useAppStore.getState().outputPaths[category].trim()) setOutputPath(category, status.paths[index])
+                })
 
                 if (status.first_run) {
                     setInitNotice({ type: 'info', message: 'Your Converted Files folders are ready.' })
@@ -152,13 +159,13 @@ function App() {
         if (!window.electron?.receive) return
 
         const flushProgress = () => {
-            const updates = Array.from(pendingProgress.current.values())
+            const updates = Array.from(pendingProgress.current.values()).filter(update => update.id === activeTaskId.current)
             pendingProgress.current.clear()
             progressFrame.current = null
             updateTasks(updates)
         }
         const handler = (data: { type?: string; taskId?: string; percent?: number; status?: Task['status'] }) => {
-            if (data.type !== 'conversionProgress' || !data.taskId) return
+            if (data.type !== 'conversionProgress' || !data.taskId || data.taskId !== activeTaskId.current) return
             pendingProgress.current.set(data.taskId, {
                 id: data.taskId,
                 updates: {
@@ -182,7 +189,11 @@ function App() {
         const incoming = Array.from(files).map(file => {
             const path = window.electron?.getPathForFile?.(file) || (file as File & { path?: string }).path || file.name
             return { file, path }
-        }).filter(item => !existingPaths.has(item.path))
+        }).filter(item => {
+            if (existingPaths.has(item.path)) return false
+            existingPaths.add(item.path)
+            return true
+        })
 
         if (incoming.length === 0) {
             addLog('No new files added — duplicate paths were skipped')
@@ -213,8 +224,11 @@ function App() {
                     : Promise.resolve(Number(sourceFile.size) || 0),
             ])
 
-            if (formatsResult.status === 'fulfilled' && Array.isArray(formatsResult.value) && formatsResult.value.length > 0) {
+            if (formatsResult.status === 'fulfilled' && Array.isArray(formatsResult.value)) {
                 updates.availableFormats = formatsResult.value
+            } else {
+                updates.availableFormats = []
+                updates.error = 'Could not load conversion formats. Remove this file and add it again to retry.'
             }
             if (sizeResult.status === 'fulfilled' && typeof sizeResult.value === 'number') {
                 updates.originalSize = sizeResult.value
@@ -226,6 +240,8 @@ function App() {
     }, [addLog, addTasks, updateTasks])
 
     useEffect(() => {
+        if (!('__TAURI_INTERNALS__' in window)) return
+        let cancelled = false
         let unlisten: (() => void) | null = null
         const setupDropListener = async () => {
             unlisten = await getCurrentWindow().onDragDropEvent(event => {
@@ -237,19 +253,21 @@ function App() {
                 }))
                 void handleFileDrop(mockFiles as unknown as FileList)
             })
+            if (cancelled) unlisten()
         }
         void setupDropListener().catch(error => console.error('Failed to register file drop:', error))
-        return () => unlisten?.()
+        return () => { cancelled = true; unlisten?.() }
     }, [handleFileDrop])
 
     const handleFormatChange = useCallback((id: string, format: string) => {
-        updateTask(id, { targetFormat: format })
+        const task = useAppStore.getState().tasks.find(task => task.id === id)
+        if (task?.availableFormats?.includes(format)) updateTask(id, { targetFormat: format })
     }, [updateTask])
 
     const handleBatchFormat = useCallback((format: string) => {
         setBatchFormat(format)
         const updates = useAppStore.getState().tasks
-            .filter(task => task.status === 'ready' || task.status === 'error')
+            .filter(task => (task.status === 'ready' || task.status === 'error') && task.availableFormats?.includes(format))
             .map(task => ({ id: task.id, updates: { targetFormat: format } }))
         updateTasks(updates)
     }, [updateTasks])
@@ -261,7 +279,7 @@ function App() {
         }
         setIsPaused(true)
         pausedRef.current = true
-        addLog('Conversion paused')
+        addLog('Queue paused — the current file will finish')
     }
 
     const replayOnboarding = useCallback(() => {
@@ -288,7 +306,7 @@ function App() {
         setIsPaused(false)
         pausedRef.current = false
         setShowQuitConfirm(false)
-        removeAllTasks()
+        useAppStore.getState().tasks.filter(task => task.id !== activeTaskId.current).forEach(task => removeTask(task.id))
         pauseResolver.current?.()
     }
 
@@ -302,9 +320,10 @@ function App() {
 
     const handleConvertAll = async () => {
         const tasksToConvert = useAppStore.getState().tasks.filter(
-            task => (task.status === 'ready' || task.status === 'error') && task.targetFormat !== 'Select',
+            task => (task.status === 'ready' || task.status === 'error') && !!task.availableFormats?.includes(task.targetFormat),
         )
-        if (tasksToConvert.length === 0 || isConverting) return
+        if (tasksToConvert.length === 0 || conversionRunning.current) return
+        conversionRunning.current = true
 
         const sessionId = crypto.randomUUID()
         activeBatchIds.current = new Set(tasksToConvert.map(task => task.id))
@@ -317,29 +336,24 @@ function App() {
         const currentOutputPaths = useAppStore.getState().outputPaths
 
         for (let index = 0; index < tasksToConvert.length; index += 1) {
-            const task = tasksToConvert[index]
+            const task = useAppStore.getState().tasks.find(item => item.id === tasksToConvert[index].id)
+            if (!task) continue
             if (shouldStop.current) break
             if (pausedRef.current) {
                 await new Promise<void>(resolve => { pauseResolver.current = resolve })
                 if (shouldStop.current) break
             }
 
-            updateTask(task.id, { status: 'converting', progress: 0 })
+            activeTaskId.current = task.id
+            updateTask(task.id, { status: 'converting', progress: 0, error: undefined })
             const format = task.targetFormat.toLowerCase()
-            let outputDir = ''
-
-            if (['mp4', 'mkv', 'avi', 'mov', 'webm'].includes(format)) outputDir = currentOutputPaths.video
-            else if (['mp3', 'wav', 'flac', 'aac', 'ogg'].includes(format)) outputDir = currentOutputPaths.audio
-            else if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].includes(format)) outputDir = currentOutputPaths.image
-            else if (['pdf', 'docx', 'txt', 'md'].includes(format)) outputDir = currentOutputPaths.doc
+            const type = outputCategory(format)
+            let outputDir = currentOutputPaths[type]
 
             if (!outputDir.trim()) {
                 const lastSlash = Math.max(task.file.path.lastIndexOf('/'), task.file.path.lastIndexOf('\\'))
                 const sourceDir = lastSlash > 0 ? task.file.path.substring(0, lastSlash) : '.'
-                let typeFolder = 'Documents'
-                if (['mp4', 'mkv', 'avi', 'mov', 'webm'].includes(format)) typeFolder = 'Videos'
-                else if (['mp3', 'wav', 'flac', 'aac', 'ogg'].includes(format)) typeFolder = 'Audio'
-                else if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].includes(format)) typeFolder = 'Images'
+                const typeFolder = { video: 'Videos', audio: 'Audio', image: 'Images', doc: 'Documents' }[type]
                 const separator = task.file.path.includes('\\') ? '\\' : '/'
                 outputDir = `${sourceDir}${separator}Converted Files${separator}${typeFolder}`
             }
@@ -352,9 +366,11 @@ function App() {
                     outputDir,
                     metadata: task.metadata,
                 }) as { success: boolean; error?: string; outputPath?: string; outputSize?: number }
+                activeTaskId.current = null
+                pendingProgress.current.delete(task.id)
 
                 if (!result.success) {
-                    updateTask(task.id, { status: 'error', progress: 0 })
+                    updateTask(task.id, { status: 'error', progress: 0, error: result.error || 'Conversion failed' })
                     addLog(`ERROR: ${task.file.name} — ${result.error || 'Conversion failed'}`)
                     continue
                 }
@@ -365,11 +381,6 @@ function App() {
                     outputPath: result.outputPath,
                     convertedSize: result.outputSize,
                 })
-
-                let type: 'video' | 'audio' | 'image' | 'doc' = 'doc'
-                if (['mp4', 'mkv', 'avi', 'mov', 'webm'].includes(format)) type = 'video'
-                else if (['mp3', 'wav', 'flac', 'aac', 'ogg'].includes(format)) type = 'audio'
-                else if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].includes(format)) type = 'image'
 
                 addToArchive({
                     id: crypto.randomUUID(),
@@ -384,8 +395,10 @@ function App() {
                 })
                 addLog(`SUCCESS: ${task.file.name}`)
             } catch (error) {
+                activeTaskId.current = null
+                pendingProgress.current.delete(task.id)
                 const message = error instanceof Error ? error.message : String(error)
-                updateTask(task.id, { status: 'error', progress: 0 })
+                updateTask(task.id, { status: 'error', progress: 0, error: message })
                 addLog(`ERROR: ${task.file.name} — ${message}`)
             }
         }
@@ -401,11 +414,18 @@ function App() {
             const state = useAppStore.getState()
             if (state.autoSaveLogs && state.logs.length > 0) {
                 void window.electron.invoke('saveSilent', { type: 'logs', content: state.logs.join('\n') })
-                    .then(() => addLog('Logs saved'))
+                    .then(result => addLog(result?.success ? `Logs saved: ${result.path}` : `Could not save logs: ${result?.error || 'Unknown error'}`))
                     .catch(error => console.error(error))
+            }
+            if (state.autoSaveArchive && state.archive.length > 0) {
+                const content = state.archive.map(entry => `[${new Date(entry.timestamp).toLocaleString()}] ${entry.name} -> ${entry.format} (${entry.outputPath})`).join('\n')
+                void window.electron.invoke('saveSilent', { type: 'archive', content })
+                    .then(result => addLog(result?.success ? `Archive saved: ${result.path}` : `Could not save archive: ${result?.error || 'Unknown error'}`))
+                    .catch(error => addLog(`Could not save archive: ${String(error)}`))
             }
         }
 
+        conversionRunning.current = false
         setIsConverting(false)
         setIsPaused(false)
         setShowQuitConfirm(false)
@@ -534,7 +554,7 @@ function App() {
                                         }`}
                                 >
                                     <Square className="w-4 h-4 fill-current" />
-                                    <span className="ml-2 font-medium hidden sm:inline">{isPaused ? 'Quit' : 'Stop'}</span>
+                                    <span className="ml-2 font-medium hidden sm:inline">{isPaused ? 'End batch' : 'Pause queue'}</span>
                                 </motion.button>
                             )}
                         </AnimatePresence>
@@ -556,9 +576,9 @@ function App() {
                                 transition={{ duration: 0.14 }}
                                 className="bg-[#111] border border-neutral-800 rounded-xl p-6 shadow-2xl max-w-sm w-full"
                             >
-                                <h3 className="text-lg font-bold text-white mb-2">Quit Conversion?</h3>
+                                <h3 className="text-lg font-bold text-white mb-2">End this batch?</h3>
                                 <p className="text-neutral-400 text-sm mb-6">
-                                    This will stop the current process and clear the conversion queue. All unsaved progress will be lost.
+                                    The current file will finish safely. All other files will be removed from the queue; completed outputs stay on disk.
                                 </p>
                                 <div className="flex items-center gap-3">
                                     <button

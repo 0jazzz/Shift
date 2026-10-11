@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
+#[serde(default)]
 pub struct FileMetadata {
     pub title: Option<String>,
     pub artist: Option<String>,
@@ -17,7 +18,20 @@ pub struct FileMetadata {
     pub comment: Option<String>,
 
     // For storing any extra tags that don't fit the standard fields
+    #[serde(flatten)]
     pub extra_tags: HashMap<String, String>,
+}
+
+impl FileMetadata {
+    pub fn is_empty(&self) -> bool {
+        self.title.is_none()
+            && self.artist.is_none()
+            && self.album.is_none()
+            && self.genre.is_none()
+            && self.year.is_none()
+            && self.comment.is_none()
+            && self.extra_tags.is_empty()
+    }
 }
 
 pub fn is_likely_media(file_path: &Path) -> bool {
@@ -79,11 +93,55 @@ pub fn read_with_exiftool(file_path: &Path, exiftool_path: &Path) -> Result<File
         metadata.comment = Some(c.to_string());
     }
 
+    for (tag, key) in [
+        ("Track", "track"),
+        ("Author", "author"),
+        ("Subject", "subject"),
+        ("Keywords", "keywords"),
+        ("Description", "description"),
+        ("Creator", "creator"),
+        ("Producer", "producer"),
+    ] {
+        if let Some(value) = raw.get(tag) {
+            if let Some(text) = value.as_str() {
+                metadata.extra_tags.insert(key.into(), text.into());
+            } else if value.is_number() {
+                metadata.extra_tags.insert(key.into(), value.to_string());
+            }
+        }
+    }
     Ok(metadata)
 }
 
-pub fn read_with_ffprobe(_file_path: &Path, _ffprobe_path: &Path) -> Result<FileMetadata, String> {
-    Ok(FileMetadata::default())
+pub fn read_with_ffprobe(file_path: &Path, ffprobe_path: &Path) -> Result<FileMetadata, String> {
+    let output = std::process::Command::new(ffprobe_path)
+        .args(["-v", "error", "-show_entries", "format_tags", "-of", "json"])
+        .arg(file_path)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).to_string());
+    }
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())?;
+    let tags = parsed
+        .get("format")
+        .and_then(|value| value.get("tags"))
+        .and_then(|value| value.as_object());
+    let mut normalized = serde_json::Map::new();
+    if let Some(tags) = tags {
+        for (key, value) in tags {
+            let key = if key.eq_ignore_ascii_case("date") {
+                "year".into()
+            } else {
+                key.to_lowercase()
+            };
+            if value.is_string() {
+                normalized.insert(key, value.clone());
+            }
+        }
+    }
+    serde_json::from_value(serde_json::Value::Object(normalized)).map_err(|error| error.to_string())
 }
 
 pub fn write_with_exiftool(
@@ -92,6 +150,15 @@ pub fn write_with_exiftool(
     exiftool_path: &Path,
 ) -> Result<(), String> {
     let mut cmd = std::process::Command::new(exiftool_path);
+    for (key, value) in &metadata.extra_tags {
+        if !matches!(
+            key.as_str(),
+            "track" | "author" | "subject" | "keywords" | "description" | "creator" | "producer"
+        ) {
+            return Err(format!("Editing metadata field '{key}' is not supported"));
+        }
+        cmd.arg(format!("-{key}={value}"));
+    }
 
     if let Some(ref t) = metadata.title {
         cmd.arg(format!("-title={}", t));

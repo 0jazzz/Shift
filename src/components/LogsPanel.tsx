@@ -78,7 +78,8 @@ export default function LogsPanel() {
                                 onClick={async () => {
                                     if (window.electron?.invoke) {
                                         const content = logs.join('\n')
-                                        await window.electron.invoke('saveSilent', { type: 'logs', content })
+                                        const result = await window.electron.invoke('saveSilent', { type: 'logs', content })
+                                        useAppStore.getState().addLog(result?.success ? `Logs saved: ${result.path}` : `Could not save logs: ${result?.error || 'Unknown error'}`)
                                     }
                                 }}
                                 className="p-1 hover:bg-[#1a1a1a] rounded transition-colors text-neutral-500 hover:text-white group relative"
