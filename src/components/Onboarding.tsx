@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import { Monitor, ArrowRight, ArrowLeft, X, Sparkles, FolderArchive, ScrollText, HardDrive, Download, Folder, SlidersHorizontal } from 'lucide-react'
-import { motion, useReducedMotion } from 'framer-motion'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useAppStore } from '../store/appStore'
 
 interface OnboardingProps { onComplete: () => void }
@@ -18,7 +18,7 @@ const tourSteps = [
     { title: 'Ready to Start!', desc: 'Drop your files, choose an output format, and convert. You can replay this tour any time.', icon: Sparkles, targetId: 'tour-dropzone', settings: false },
 ]
 type Bounds = { x: number; y: number; width: number; height: number; vw: number; vh: number }
-const tourSpring = { type: 'spring' as const, stiffness: 360, damping: 38, mass: 0.72 }
+const tourEase = [0.22, 1, 0.36, 1] as const
 
 export default function Onboarding({ onComplete }: OnboardingProps) {
     const [currentStepIndex, setCurrentStepIndex] = useState(0)
@@ -28,8 +28,7 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
     const previousSettings = useRef(useAppStore.getState().isSettingsOpen)
     const previousFocus = useRef(document.activeElement as HTMLElement | null)
     const nextButton = useRef<HTMLButtonElement>(null)
-    const cardRef = useRef<HTMLElement>(null)
-    const [cardHeight, setCardHeight] = useState(258)
+    const cardHeight = 258
     const step = tourSteps[currentStepIndex]
     const Icon = step.icon
     const ready = bounds !== null
@@ -47,14 +46,6 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
         const focused = previousFocus.current
         return () => { setSettingsOpen(wasOpen); focused?.focus({ preventScroll: true }) }
     }, [setSettingsOpen])
-
-    useLayoutEffect(() => {
-        const card = cardRef.current
-        if (!card) return
-        const observer = new ResizeObserver(() => setCardHeight(card.offsetHeight))
-        observer.observe(card)
-        return () => observer.disconnect()
-    }, [])
 
     useEffect(() => {
         if (ready) nextButton.current?.focus({ preventScroll: true })
@@ -141,21 +132,25 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
     const top = bounds ? (step.settings ? bounds.y + bounds.height / 2 - cardHeight / 2 : bounds.y + bounds.height + 16) : 16
     const cardX = Math.max(12, Math.min(left, vw - width - 12))
     const cardY = Math.max(12, Math.min(top, vh - cardHeight - 12))
-    const transition = reducedMotion ? { duration: 0 } : tourSpring
+    const transition = reducedMotion ? { duration: 0 } : { type: 'tween' as const, duration: 0.42, ease: tourEase }
 
     return (
         <div className="fixed inset-0 z-[5000] pointer-events-none" data-onboarding>
-            {/* Static rectangles avoid repainting an animated full-window clip-path. */}
+            {/* Crossfade two static spotlight cutouts; only opacity is composited. */}
             {bounds ? <>
-                <div className="tour-shade" style={{ left: 0, right: 0, top: 0, height: bounds.y }} />
-                <div className="tour-shade" style={{ left: 0, top: bounds.y, width: bounds.x, height: bounds.height }} />
-                <div className="tour-shade" style={{ left: bounds.x + bounds.width, right: 0, top: bounds.y, height: bounds.height }} />
-                <div className="tour-shade" style={{ left: 0, right: 0, top: bounds.y + bounds.height, bottom: 0 }} />
+                <AnimatePresence initial={false}>
+                    <motion.div key={currentStepIndex} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reducedMotion ? 0 : 0.2, ease: 'easeOut' }}>
+                        <div className="tour-shade" style={{ left: 0, right: 0, top: 0, height: bounds.y }} />
+                        <div className="tour-shade" style={{ left: 0, top: bounds.y, width: bounds.x, height: bounds.height }} />
+                        <div className="tour-shade" style={{ left: bounds.x + bounds.width, right: 0, top: bounds.y, height: bounds.height }} />
+                        <div className="tour-shade" style={{ left: 0, right: 0, top: bounds.y + bounds.height, bottom: 0 }} />
+                    </motion.div>
+                </AnimatePresence>
                 <motion.div initial={false} animate={{ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }} transition={transition} className="tour-highlight" />
             </> : <div className="tour-shade" style={{ inset: 0 }} />}
-            <motion.section ref={cardRef} initial={false} animate={{ x: cardX, y: cardY }} transition={transition} role="dialog" aria-label="Quick tour" aria-describedby="tour-description"
+            <motion.section initial={false} animate={{ x: cardX, y: cardY }} transition={transition} role="dialog" aria-label="Quick tour" aria-describedby="tour-description"
                 className="tour-card absolute pointer-events-auto bg-[#0a0a0a] border border-neutral-800 p-5 rounded-xl shadow-xl"
-                style={{ width, visibility: bounds ? 'visible' : 'hidden', maxHeight: vh - 24, overflowY: 'auto' }}>
+                style={{ width, height: Math.min(cardHeight, vh - 24), visibility: bounds ? 'visible' : 'hidden', overflowY: 'auto' }}>
                 <div className="flex items-center justify-between mb-4">
                     <div className="w-9 h-9 rounded-lg bg-blue-500/15 flex items-center justify-center text-blue-400"><Icon className="w-4 h-4" /></div>
                     <button onClick={finish} aria-label="Skip tour" title="Skip tour (Esc)" className="p-2 text-neutral-500 hover:text-white rounded"><X size={16} /></button>

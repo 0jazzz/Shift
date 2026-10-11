@@ -49,6 +49,7 @@
     position: absolute;
     background: rgb(0 0 0 / 50%);
     pointer-events: auto;
+    contain: strict;
 }
 
 .tour-highlight {
@@ -59,12 +60,14 @@
     border-radius: 8px;
     pointer-events: none;
     will-change: transform, width, height;
+    contain: layout style paint;
 }
 
 .tour-card {
     left: 0;
     top: 0;
     will-change: transform;
+    contain: layout style paint;
 }
 
 .tour-copy { animation: tour-reveal 180ms ease-out; }
