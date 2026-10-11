@@ -58,7 +58,6 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
     }, [ready, currentStepIndex])
 
     useLayoutEffect(() => {
-        setBounds(null)
         let settling = step.settings && !useAppStore.getState().isSettingsOpen
         setSettingsOpen(step.settings)
         const target = document.getElementById(step.targetId)
@@ -67,6 +66,7 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
         const drawer = target.closest('[data-settings-drawer]')
         let frame = 0
         let disposed = false
+        let aligned = false
         const measure = () => {
             frame = 0
             if (disposed || settling) return
@@ -83,7 +83,8 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
         }
         const schedule = () => { if (!frame) frame = requestAnimationFrame(measure) }
         const align = () => {
-            if (scroller) {
+            if (scroller && !aligned) {
+                aligned = true
                 const zoom = Number.parseFloat(document.body.style.zoom) || 1
                 const rect = target.getBoundingClientRect()
                 const parent = scroller.getBoundingClientRect()
@@ -144,11 +145,11 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
                 <div className="tour-shade" style={{ left: 0, top: bounds.y, width: bounds.x, height: bounds.height }} />
                 <div className="tour-shade" style={{ left: bounds.x + bounds.width, right: 0, top: bounds.y, height: bounds.height }} />
                 <div className="tour-shade" style={{ left: 0, right: 0, top: bounds.y + bounds.height, bottom: 0 }} />
-                <div key={currentStepIndex} className="tour-highlight" style={{ transform: `translate3d(${bounds.x}px, ${bounds.y}px, 0)`, width: bounds.width, height: bounds.height }} />
+                <div className="tour-highlight" style={{ transform: `translate3d(${bounds.x}px, ${bounds.y}px, 0)`, width: bounds.width, height: bounds.height }} />
             </> : <div className="tour-shade" style={{ inset: 0 }} />}
             <section ref={cardRef} role="dialog" aria-label="Quick tour" aria-describedby="tour-description"
-                className="absolute pointer-events-auto bg-[#0a0a0a] border border-neutral-800 p-5 rounded-xl shadow-xl"
-                style={{ width, visibility: bounds ? 'visible' : 'hidden', left: Math.max(12, Math.min(left, vw - width - 12)), top: Math.max(12, Math.min(top, vh - cardHeight - 12)), maxHeight: vh - 24, overflowY: 'auto' }}>
+                className="tour-card absolute pointer-events-auto bg-[#0a0a0a] border border-neutral-800 p-5 rounded-xl shadow-xl"
+                style={{ width, visibility: bounds ? 'visible' : 'hidden', transform: `translate3d(${Math.max(12, Math.min(left, vw - width - 12))}px, ${Math.max(12, Math.min(top, vh - cardHeight - 12))}px, 0)`, maxHeight: vh - 24, overflowY: 'auto' }}>
                 <div className="flex items-center justify-between mb-4">
                     <div className="w-9 h-9 rounded-lg bg-blue-500/15 flex items-center justify-center text-blue-400"><Icon className="w-4 h-4" /></div>
                     <button onClick={finish} aria-label="Skip tour" title="Skip tour (Esc)" className="p-2 text-neutral-500 hover:text-white rounded"><X size={16} /></button>

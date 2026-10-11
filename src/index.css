@@ -44,11 +44,12 @@
 }
 
 /* Keep the drawer mounted and composited through both directions of travel. */
-/* Keep tour geometry exact. Only opacity animates between steps. */
+/* Move one persistent spotlight and card between targets instead of remounting them. */
 .tour-shade {
     position: absolute;
     background: rgb(0 0 0 / 50%);
     pointer-events: auto;
+    transition: top 320ms cubic-bezier(.22, 1, .36, 1), left 320ms cubic-bezier(.22, 1, .36, 1), width 320ms cubic-bezier(.22, 1, .36, 1), height 320ms cubic-bezier(.22, 1, .36, 1);
 }
 
 .tour-highlight {
@@ -58,11 +59,24 @@
     border: 2px solid #60a5fa;
     border-radius: 8px;
     pointer-events: none;
-    animation: tour-reveal 100ms ease-out;
+    will-change: transform, width, height;
+    transition: transform 320ms cubic-bezier(.22, 1, .36, 1), width 320ms cubic-bezier(.22, 1, .36, 1), height 320ms cubic-bezier(.22, 1, .36, 1);
 }
 
-.tour-copy { animation: tour-reveal 100ms ease-out; }
-@keyframes tour-reveal { from { opacity: 0; } to { opacity: 1; } }
+.tour-card {
+    left: 0;
+    top: 0;
+    will-change: transform;
+    transition: transform 320ms cubic-bezier(.22, 1, .36, 1), max-height 320ms cubic-bezier(.22, 1, .36, 1);
+}
+
+.tour-copy { animation: tour-reveal 180ms ease-out; }
+@keyframes tour-reveal { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+
+@media (prefers-reduced-motion: reduce) {
+    .tour-shade, .tour-highlight, .tour-card { transition-duration: 0ms; }
+    .tour-copy { animation: none; }
+}
 
 .queue-card { border: 1px solid #242424; border-radius: 9px; background: #0d0d0d; overflow: hidden; }
 .queue-card-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 18px; }
