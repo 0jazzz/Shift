@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import { Monitor, ArrowRight, ArrowLeft, X, Sparkles, FolderArchive, ScrollText, HardDrive, Download, Folder, SlidersHorizontal } from 'lucide-react'
+import { motion, useReducedMotion } from 'framer-motion'
 import { useAppStore } from '../store/appStore'
 
 interface OnboardingProps { onComplete: () => void }
@@ -17,9 +18,11 @@ const tourSteps = [
     { title: 'Ready to Start!', desc: 'Drop your files, choose an output format, and convert. You can replay this tour any time.', icon: Sparkles, targetId: 'tour-dropzone', settings: false },
 ]
 type Bounds = { x: number; y: number; width: number; height: number; vw: number; vh: number }
+const tourSpring = { type: 'spring' as const, stiffness: 360, damping: 38, mass: 0.72 }
 
 export default function Onboarding({ onComplete }: OnboardingProps) {
     const [currentStepIndex, setCurrentStepIndex] = useState(0)
+    const reducedMotion = useReducedMotion()
     const [bounds, setBounds] = useState<Bounds | null>(null)
     const setSettingsOpen = useAppStore(state => state.setSettingsOpen)
     const previousSettings = useRef(useAppStore.getState().isSettingsOpen)
@@ -136,6 +139,9 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
     const width = Math.min(304, vw - 24)
     const left = bounds ? (step.settings ? bounds.x - width - 16 : bounds.x + bounds.width / 2 - width / 2) : 16
     const top = bounds ? (step.settings ? bounds.y + bounds.height / 2 - cardHeight / 2 : bounds.y + bounds.height + 16) : 16
+    const cardX = Math.max(12, Math.min(left, vw - width - 12))
+    const cardY = Math.max(12, Math.min(top, vh - cardHeight - 12))
+    const transition = reducedMotion ? { duration: 0 } : tourSpring
 
     return (
         <div className="fixed inset-0 z-[5000] pointer-events-none" data-onboarding>
@@ -145,11 +151,11 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
                 <div className="tour-shade" style={{ left: 0, top: bounds.y, width: bounds.x, height: bounds.height }} />
                 <div className="tour-shade" style={{ left: bounds.x + bounds.width, right: 0, top: bounds.y, height: bounds.height }} />
                 <div className="tour-shade" style={{ left: 0, right: 0, top: bounds.y + bounds.height, bottom: 0 }} />
-                <div className="tour-highlight" style={{ transform: `translate3d(${bounds.x}px, ${bounds.y}px, 0)`, width: bounds.width, height: bounds.height }} />
+                <motion.div initial={false} animate={{ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }} transition={transition} className="tour-highlight" />
             </> : <div className="tour-shade" style={{ inset: 0 }} />}
-            <section ref={cardRef} role="dialog" aria-label="Quick tour" aria-describedby="tour-description"
+            <motion.section ref={cardRef} initial={false} animate={{ x: cardX, y: cardY }} transition={transition} role="dialog" aria-label="Quick tour" aria-describedby="tour-description"
                 className="tour-card absolute pointer-events-auto bg-[#0a0a0a] border border-neutral-800 p-5 rounded-xl shadow-xl"
-                style={{ width, visibility: bounds ? 'visible' : 'hidden', transform: `translate3d(${Math.max(12, Math.min(left, vw - width - 12))}px, ${Math.max(12, Math.min(top, vh - cardHeight - 12))}px, 0)`, maxHeight: vh - 24, overflowY: 'auto' }}>
+                style={{ width, visibility: bounds ? 'visible' : 'hidden', maxHeight: vh - 24, overflowY: 'auto' }}>
                 <div className="flex items-center justify-between mb-4">
                     <div className="w-9 h-9 rounded-lg bg-blue-500/15 flex items-center justify-center text-blue-400"><Icon className="w-4 h-4" /></div>
                     <button onClick={finish} aria-label="Skip tour" title="Skip tour (Esc)" className="p-2 text-neutral-500 hover:text-white rounded"><X size={16} /></button>
@@ -164,7 +170,7 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
                     <span className="text-[10px] text-neutral-500">{currentStepIndex + 1} / {tourSteps.length}</span>
                     <button ref={nextButton} onClick={next} className="bg-white text-black hover:bg-neutral-200 px-3 py-2 rounded-md text-xs font-medium flex items-center gap-1.5">{currentStepIndex === tourSteps.length - 1 ? 'Get Started' : 'Next'}<ArrowRight size={12} /></button>
                 </div>
-            </section>
+            </motion.section>
         </div>
     )
 }
