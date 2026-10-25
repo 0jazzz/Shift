@@ -113,7 +113,7 @@ function App() {
 
     useEffect(() => {
         const scale = useAppStore.getState().uiScale
-        if (scale !== 1) window.electron?.send?.('toMain', { type: 'setZoom', scale })
+        window.electron?.send?.('toMain', { type: 'setZoom', scale })
 
         let cancelled = false
         const checkDependencies = async () => {
@@ -438,12 +438,12 @@ function App() {
         <div className="h-full min-h-0 bg-black text-white flex flex-col select-none overflow-hidden font-sans">
             <Header />
 
-            <div className="flex-1 min-h-0 flex flex-col p-6 pb-16 space-y-4 overflow-hidden">
-                <HeroDropZone onFileDrop={handleFileDrop} />
+            <div className={`app-workspace ${tasks.length ? 'has-queue' : ''}`}>
+                <HeroDropZone onFileDrop={handleFileDrop} compact={tasks.length > 0} />
 
                 {tasks.length > 0 && (
                     <section className="flex-1 min-h-0 flex flex-col rounded-xl border border-[#242424] bg-[#0a0a0a]/50 overflow-hidden" aria-label="Conversion queue">
-                    <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-4 border-b border-[#242424] bg-[#111] shrink-0">
+                    <div className="queue-heading flex flex-wrap items-center justify-between gap-3 px-4 py-2 border-b border-[#242424] bg-[#111] shrink-0">
                         <div className="flex items-center gap-4">
                             <div className="flex items-center gap-2">
                                 <span className="font-bold tracking-wider text-neutral-300 text-xs text-nowrap">CONVERSION_QUEUE</span>

@@ -158,6 +158,21 @@ export default function SettingsDrawer() {
     const [isRedownloading, setIsRedownloading] = useState<string | null>(null)
     const settingsDataLoadedRef = useRef(false)
     const settingsDataLoadingRef = useRef(false)
+    const closeButton = useRef<HTMLButtonElement>(null)
+
+    useEffect(() => {
+        if (!isSettingsOpen) return
+        const previous = document.activeElement as HTMLElement | null
+        closeButton.current?.focus({ preventScroll: true })
+        const onKey = (event: KeyboardEvent) => {
+            if (event.key === 'Escape' && !document.querySelector('[data-onboarding]')) {
+                event.preventDefault()
+                useAppStore.getState().setSettingsOpen(false)
+            }
+        }
+        window.addEventListener('keydown', onKey)
+        return () => { window.removeEventListener('keydown', onKey); previous?.focus({ preventScroll: true }) }
+    }, [isSettingsOpen])
 
     useEffect(() => {
         if (
@@ -190,7 +205,7 @@ export default function SettingsDrawer() {
         // starting process-heavy dependency and GPU detection on Linux.
         const timer = window.setTimeout(() => {
             void loadSettingsData().catch(error => console.error('Failed to load settings data:', error))
-        }, 140)
+        }, 280)
         return () => window.clearTimeout(timer)
     }, [gpuPreference, isSettingsOpen, setGpuPreference])
 
@@ -206,10 +221,8 @@ export default function SettingsDrawer() {
     return (
         <>
             {/* Backdrop */}
-            <motion.div
-                initial={false}
-                animate={{ opacity: isSettingsOpen ? 1 : 0 }}
-                transition={{ duration: 0.18, ease: 'easeOut' }}
+            <div
+                data-open={isSettingsOpen}
                 onClick={toggleSettings}
                 className={`settings-backdrop fixed inset-0 bg-black/60 z-40 ${
                     isSettingsOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
@@ -217,16 +230,13 @@ export default function SettingsDrawer() {
             />
 
             {/* Drawer */}
-            <motion.div
+            <aside
                 data-settings-drawer
                 data-open={isSettingsOpen}
                 inert={!isSettingsOpen}
                 aria-hidden={!isSettingsOpen}
-                initial={false}
-                animate={{ x: isSettingsOpen ? 0 : 408 }}
-                transition={{ type: 'tween', duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                style={{ willChange: 'transform' }}
-                className="settings-drawer fixed inset-y-0 right-0 w-96 max-w-full bg-[#0a0a0a] border-l border-[#1a1a1a] z-50 flex flex-col font-mono text-xs overflow-hidden shadow-2xl"
+                aria-label="Settings"
+                className="settings-drawer fixed inset-y-0 right-0 w-96 max-w-full bg-[#0a0a0a] border-l border-[#1a1a1a] z-50 flex flex-col font-mono text-xs overflow-hidden"
             >
                         {/* Header */}
                         <div className="h-10 shrink-0 bg-[#111] border-b border-[#1a1a1a] flex items-center px-4 justify-between">
@@ -234,7 +244,7 @@ export default function SettingsDrawer() {
                                 <Settings className="w-3.5 h-3.5" />
                                 <span className="font-bold tracking-wider">SETTINGS://CONFIG</span>
                             </div>
-                            <button aria-label="Close settings" onClick={toggleSettings} className="p-1.5 hover:bg-white/5 rounded transition-colors">
+                            <button ref={closeButton} aria-label="Close settings" onClick={toggleSettings} className="p-1.5 hover:bg-white/5 rounded transition-colors">
                                 <X className="w-4 h-4 text-neutral-500 hover:text-white" />
                             </button>
                         </div>
@@ -475,9 +485,9 @@ export default function SettingsDrawer() {
 
                         {/* Footer */}
                         <div className="p-3 border-t border-[#1a1a1a] bg-[#080808]">
-                            <p className="text-neutral-600 text-center">Shift v1.0.0 | Windows</p>
+                            <p className="text-neutral-500 text-center">Shift v1.0.0</p>
                         </div>
-            </motion.div>
+            </aside>
         </>
     )
 }

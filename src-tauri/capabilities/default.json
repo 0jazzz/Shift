@@ -9,6 +9,7 @@
     "core:default",
     "opener:default",
     "core:window:allow-show",
+    "core:webview:allow-set-webview-zoom",
     "dialog:default"
   ]
 }

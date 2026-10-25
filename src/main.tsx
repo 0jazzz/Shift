@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
 import App from "./App";
+import AppErrorBoundary from "./components/AppErrorBoundary";
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -14,11 +15,8 @@ const isTauriRuntime = '__TAURI_INTERNALS__' in window;
 // Show the native window now that React is ready to paint. Keeping the browser
 // preview path valid makes UI iteration and visual regression checks much faster.
 if (isTauriRuntime) {
-  getCurrentWindow().show();
+  void getCurrentWindow().show().catch(error => console.error("Could not show window:", error));
 }
-
-// Remove loading screen after React mounts
-document.getElementById("loading")?.remove();
 
 // BRIDGE: Route all legacy Electron calls directly to the REAL Rust Backend
 // and provide a minimal event/listener surface so existing React code keeps working.
@@ -147,7 +145,7 @@ window.electron = {
     if (channel === "toMain") {
       const data = args[0];
       if (data?.type === "setZoom") {
-        const scale = Math.max(0.75, Math.min(1.5, Number(data.scale) || 1));
+        const scale = Math.max(0.5, Math.min(2, Number(data.scale) || 1));
         if (isTauriRuntime) {
           void getCurrentWebview().setZoom(scale).catch((error) => {
             console.error("[TAURI ZOOM ERROR]", error);
@@ -177,6 +175,6 @@ window.electron = {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <AppErrorBoundary><App /></AppErrorBoundary>
   </StrictMode>,
 );

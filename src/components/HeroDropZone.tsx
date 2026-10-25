@@ -4,9 +4,10 @@ import { Upload, Folder, FileVideo, FileImage } from 'lucide-react'
 
 interface HeroDropZoneProps {
     onFileDrop?: (files: FileList) => void
+    compact?: boolean
 }
 
-export default function HeroDropZone({ onFileDrop }: HeroDropZoneProps) {
+export default function HeroDropZone({ onFileDrop, compact = false }: HeroDropZoneProps) {
     const [isDragging, setIsDragging] = useState(false)
     const inputRef = useRef<HTMLInputElement>(null)
     const pickerOpenRef = useRef(false)
@@ -67,7 +68,7 @@ export default function HeroDropZone({ onFileDrop }: HeroDropZoneProps) {
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
-            className={`relative rounded border font-mono overflow-hidden cursor-pointer transition-all duration-200
+            className={`dropzone ${compact ? 'dropzone-compact' : ''} relative rounded border font-mono overflow-hidden cursor-pointer transition-colors duration-100
         ${isDragging
                     ? 'border-blue-500 bg-blue-500/5'
                     : 'border-[#1a1a1a] hover:border-[#2a2a2a] bg-[#0a0a0a]'}`}
@@ -94,8 +95,8 @@ export default function HeroDropZone({ onFileDrop }: HeroDropZoneProps) {
             </div>
 
             {/* Main Content */}
-            <div className="p-8 flex flex-col items-center justify-center">
-                <div className="flex items-center gap-6 mb-4">
+            <div className="dropzone-content p-8 flex flex-col items-center justify-center">
+                <div className="dropzone-icons flex items-center gap-6 mb-4">
                     <motion.div
                         animate={{ scale: isDragging ? 1.1 : 1, y: isDragging ? -5 : 0 }}
                         className="w-12 h-12 rounded-lg border border-[#222] bg-[#111] flex items-center justify-center"
@@ -122,7 +123,7 @@ export default function HeroDropZone({ onFileDrop }: HeroDropZoneProps) {
                     <div className="text-sm text-neutral-300 mb-1">
                         {isDragging ? '>> RELEASE TO IMPORT <<' : 'DROP FILES OR CLICK TO BROWSE'}
                     </div>
-                    <div className="text-xs text-neutral-600">
+                    <div className="dropzone-formats text-xs text-neutral-500">
                         SUPPORTED: VIDEO | AUDIO | IMAGE | DOCUMENT | 50+ FORMATS
                     </div>
                 </div>

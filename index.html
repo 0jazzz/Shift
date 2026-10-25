@@ -18,7 +18,18 @@
 </head>
 
 <body>
-  <div id="root"></div>
+  <div id="root">
+    <div style="position:fixed;inset:0;display:grid;place-content:center;gap:16px;padding:24px;color:#ddd;background:#0a0a0a">
+      <p id="startup-status" role="status">Starting Shift…</p>
+      <button onclick="location.reload()" style="padding:10px 16px;border:1px solid #444;border-radius:6px;background:#191919;color:#eee">Reload app</button>
+    </div>
+  </div>
+  <script>
+    window.addEventListener('error', function () {
+      var status = document.getElementById('startup-status');
+      if (status) status.textContent = 'Shift could not start. Please reload the app.';
+    }, true);
+  </script>
   <script type="module" src="/src/main.tsx"></script>
 </body>
 
