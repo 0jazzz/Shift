@@ -39,11 +39,13 @@ export default function SmartDropdown({ options, value, onChange, align = 'left'
     useEffect(() => { menu.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' }) }, [active])
     useEffect(() => { if (disabled) setOpen(false) }, [disabled])
     const choose = (option: string) => { onChange(option); setOpen(false); button.current?.focus({ preventScroll: true }) }
+    const placeholder = value === 'Select' || value === 'Loading…'
+    const displayValue = value === 'Select' ? 'Select format' : value
 
     return <>
-        <button ref={button} type="button" className="format-selector" disabled={disabled} aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? id : undefined}
+        <button ref={button} type="button" className="format-selector" data-placeholder={placeholder || undefined} disabled={disabled} aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? id : undefined}
             onClick={() => setOpen(!open)} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true) } }}>
-            <span>{value === 'Select' ? 'Choose' : value}</span><ChevronDown size={14} aria-hidden="true" />
+            <span>{displayValue}</span><ChevronDown size={14} aria-hidden="true" />
         </button>
         {open && createPortal(<div ref={menu} id={id} role="listbox" aria-label={label} tabIndex={-1} aria-activedescendant={`${id}-${active}`} className="format-menu custom-scrollbar"
             style={{ left: position.left, top: position.top, width: position.width, maxHeight: position.height }}

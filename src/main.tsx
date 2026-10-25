@@ -6,6 +6,7 @@ import App from "./App";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 
 const isTauriRuntime = '__TAURI_INTERNALS__' in window;
@@ -146,8 +147,12 @@ window.electron = {
     if (channel === "toMain") {
       const data = args[0];
       if (data?.type === "setZoom") {
-        // Tauri uses standard CSS for zooming
-        (document.body.style as any).zoom = data.scale;
+        const scale = Math.max(0.75, Math.min(1.5, Number(data.scale) || 1));
+        if (isTauriRuntime) {
+          void getCurrentWebview().setZoom(scale).catch((error) => {
+            console.error("[TAURI ZOOM ERROR]", error);
+          });
+        }
         return;
       }
       if (data?.type === "openFile") {

@@ -435,7 +435,7 @@ function App() {
     const canConvert = queueStats.configured > 0 && (!isConverting || isPaused)
 
     return (
-        <div className="h-screen bg-black text-white flex flex-col select-none overflow-hidden font-sans">
+        <div className="h-full min-h-0 bg-black text-white flex flex-col select-none overflow-hidden font-sans">
             <Header />
 
             <div className="flex-1 min-h-0 flex flex-col p-6 pb-16 space-y-4 overflow-hidden">
@@ -505,7 +505,7 @@ function App() {
                 )}
 
                 {tasks.length > 0 && (
-                    <div className="flex items-center gap-2 h-12 shrink-0">
+                    <div className="conversion-footer flex items-center gap-2 h-12 shrink-0 relative z-10">
                         <motion.button
                             onClick={isPaused ? handleResume : handleConvertAll}
                             disabled={!canConvert || (isConverting && !isPaused)}
