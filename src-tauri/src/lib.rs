@@ -1,47 +1,84 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::Emitter;
 use tauri::Manager;
 
-// Declare new backend modules containing your learning tasks
+pub mod cli;
 pub mod conversion_graph;
 pub mod downloader;
 pub mod engine;
 mod exports;
 pub mod metadata;
 mod preview;
+pub mod selftest;
 
-#[derive(Serialize)]
-struct DependencyStatus {
-    name: String,
-    found: bool,
-    version: Option<String>,
+#[derive(Serialize, Clone, Debug)]
+pub struct DependencyStatus {
+    pub name: String,
+    pub found: bool,
+    pub version: Option<String>,
 }
 
-#[derive(Serialize)]
-struct GpuInfo {
-    name: String,
-    vendor: String,
+#[derive(Serialize, Clone, Debug)]
+pub struct GpuInfo {
+    pub name: String,
+    pub vendor: String,
 }
 
-fn candidate_bin_dirs() -> Vec<PathBuf> {
-    // We intentionally keep this "walk up" strategy because `cargo run` / `tauri dev`
-    // / production bundles can have different working directories.
-    vec![
+static DEPENDENCY_CACHE: Mutex<Option<Vec<DependencyStatus>>> = Mutex::new(None);
+static GPU_CACHE: Mutex<Option<Vec<GpuInfo>>> = Mutex::new(None);
+
+pub fn invalidate_dependency_cache() {
+    if let Ok(mut guard) = DEPENDENCY_CACHE.lock() {
+        *guard = None;
+    }
+}
+
+pub(crate) fn candidate_bin_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![
         PathBuf::from(".bin"),
+        PathBuf::from("src-tauri/.bin"),
         PathBuf::from("../.bin"),
         PathBuf::from("../../.bin"),
         PathBuf::from("../../../.bin"),
-    ]
+    ];
+
+    if let Ok(exe) = std::env::current_exe() {
+        let mut cur = exe.parent();
+        for _ in 0..5 {
+            if let Some(p) = cur {
+                let candidate = p.join(".bin");
+                if !dirs.contains(&candidate) {
+                    dirs.push(candidate);
+                }
+                cur = p.parent();
+            } else {
+                break;
+            }
+        }
+    }
+
+    dirs
+}
+
+pub(crate) fn primary_bin_dir() -> PathBuf {
+    for dir in candidate_bin_dirs() {
+        if dir.is_dir() {
+            return dir;
+        }
+    }
+    std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".bin")
 }
 
 fn find_local_binary(file_names: &[&str]) -> Option<PathBuf> {
     for dir in candidate_bin_dirs() {
         for name in file_names {
-            // If you copied the Windows `.bin` folder over to Linux/macOS, it may contain
-            // `*.exe` binaries. Those are not natively executable and often trigger “install Wine”
-            // suggestions. Ignore them on non-Windows.
             #[cfg(not(target_os = "windows"))]
             {
                 if name.to_ascii_lowercase().ends_with(".exe") {
@@ -50,7 +87,13 @@ fn find_local_binary(file_names: &[&str]) -> Option<PathBuf> {
             }
 
             let p = dir.join(name);
-            if p.exists() {
+            if p.is_file() {
+                // For local Perl exiftool on Linux/macOS, ensure its companion `lib/Image/ExifTool.pm` exists
+                #[cfg(not(target_os = "windows"))]
+                if *name == "exiftool" && !dir.join("lib").join("Image").join("ExifTool.pm").is_file()
+                {
+                    continue;
+                }
                 return Some(p);
             }
         }
@@ -58,7 +101,7 @@ fn find_local_binary(file_names: &[&str]) -> Option<PathBuf> {
     None
 }
 
-fn find_in_path(cmd_names: &[&str]) -> Option<PathBuf> {
+pub(crate) fn find_in_path(cmd_names: &[&str]) -> Option<PathBuf> {
     for name in cmd_names {
         if let Ok(p) = which::which(name) {
             return Some(p);
@@ -82,91 +125,138 @@ fn get_version_line(bin: &Path, args: &[&str]) -> Option<String> {
         stdout
     };
 
-    text.lines()
+    // Guard against broken scripts (like Perl missing @INC modules)
+    if text.contains("Can't locate ") || text.contains("BEGIN failed--compilation aborted") {
+        return None;
+    }
+
+    let first_line = text
+        .lines()
         .map(|l| l.trim())
         .find(|l| !l.is_empty())
-        .map(|l| l.to_string())
+        .map(|l| l.to_string())?;
+
+    // `pdftotext -v` exits with code 99 on Poppler/Xpdf while printing version to stderr
+    if output.status.success() || first_line.to_ascii_lowercase().contains("pdftotext version") {
+        Some(first_line)
+    } else {
+        None
+    }
 }
 
-fn check_dependencies_sync() -> Vec<DependencyStatus> {
-    let mut deps = Vec::new();
+pub fn check_dependencies_sync() -> Vec<DependencyStatus> {
+    if let Ok(guard) = DEPENDENCY_CACHE.lock() {
+        if let Some(cached) = guard.as_ref() {
+            return cached.clone();
+        }
+    }
 
-    // Prefer local bundled binaries (Windows builds often bundle `.exe` in `.bin/`)
-    // but also accept system-installed binaries (Linux users typically install via package manager).
-    let ffmpeg = find_binary(&["ffmpeg.exe", "ffmpeg"], &["ffmpeg"]);
-    deps.push(DependencyStatus {
-        name: "ffmpeg".to_string(),
-        found: ffmpeg.is_some(),
-        version: ffmpeg
-            .as_deref()
-            .and_then(|p| get_version_line(p, &["-version"]))
-            .or(Some("Installed".to_string()))
-            .filter(|_| ffmpeg.is_some()),
+    let deps = std::thread::scope(|s| {
+        let h_ffmpeg = s.spawn(|| {
+            let bin = find_binary(&["ffmpeg.exe", "ffmpeg"], &["ffmpeg"]);
+            let ver = bin.as_deref().and_then(|p| get_version_line(p, &["-version"]));
+            DependencyStatus {
+                name: "ffmpeg".to_string(),
+                found: ver.is_some(),
+                version: ver,
+            }
+        });
+
+        let h_exiftool = s.spawn(|| {
+            let bin = find_binary(
+                &["exiftool.exe", "exiftool(-k).exe", "exiftool"],
+                &["exiftool"],
+            );
+            let ver = bin.as_deref().and_then(|p| get_version_line(p, &["-ver"]));
+            DependencyStatus {
+                name: "exiftool".to_string(),
+                found: ver.is_some(),
+                version: ver,
+            }
+        });
+
+        let h_magick = s.spawn(|| {
+            let bin = find_binary(
+                &["magick.exe", "magick", "convert.exe", "convert"],
+                &["magick", "convert"],
+            );
+            let ver = bin.as_deref().and_then(|p| get_version_line(p, &["-version"]));
+            DependencyStatus {
+                name: "imagemagick".to_string(),
+                found: ver.is_some(),
+                version: ver,
+            }
+        });
+
+        let h_pandoc = s.spawn(|| {
+            let bin = find_binary(&["pandoc.exe", "pandoc"], &["pandoc"]);
+            let ver = bin.as_deref().and_then(|p| get_version_line(p, &["--version"]));
+            DependencyStatus {
+                name: "pandoc".to_string(),
+                found: ver.is_some(),
+                version: ver,
+            }
+        });
+
+        let h_xpdf = s.spawn(|| {
+            let bin = find_binary(&["pdftotext.exe", "pdftotext"], &["pdftotext"]);
+            let ver = bin.as_deref().and_then(|p| get_version_line(p, &["-v"]));
+            DependencyStatus {
+                name: "xpdf".to_string(),
+                found: ver.is_some(),
+                version: ver,
+            }
+        });
+
+        let h_python = s.spawn(|| {
+            let bin = find_in_path(&["python3", "python", "py"]);
+            let ver = bin
+                .as_deref()
+                .and_then(|p| get_version_line(p, &["--version"]));
+            let has_pdf2docx = bin.as_deref().is_some_and(|p| {
+                Command::new(p)
+                    .args(["-c", "import pdf2docx"])
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+            });
+            let has_poppler_pandoc_fallback =
+                find_binary(&["pdftohtml.exe", "pdftohtml", "pdftotext.exe", "pdftotext"], &["pdftohtml", "pdftotext"]).is_some()
+                    && find_binary(&["pandoc.exe", "pandoc"], &["pandoc"]).is_some();
+
+            let py_status = DependencyStatus {
+                name: "python".to_string(),
+                found: ver.is_some(),
+                version: ver,
+            };
+            let pdf2docx_status = DependencyStatus {
+                name: "pdf2docx".to_string(),
+                found: has_pdf2docx || has_poppler_pandoc_fallback,
+                version: if has_pdf2docx {
+                    Some("pdf2docx (Python)".to_string())
+                } else if has_poppler_pandoc_fallback {
+                    Some("Poppler + Pandoc DOCX Engine".to_string())
+                } else {
+                    None
+                },
+            };
+            (py_status, pdf2docx_status)
+        });
+
+        let (py_status, pdf2docx_status) = h_python.join().unwrap();
+        vec![
+            h_ffmpeg.join().unwrap(),
+            h_exiftool.join().unwrap(),
+            h_magick.join().unwrap(),
+            h_pandoc.join().unwrap(),
+            h_xpdf.join().unwrap(),
+            py_status,
+            pdf2docx_status,
+        ]
     });
 
-    let exiftool = find_binary(
-        &["exiftool.exe", "exiftool(-k).exe", "exiftool"],
-        &["exiftool"],
-    );
-    deps.push(DependencyStatus {
-        name: "exiftool".to_string(),
-        found: exiftool.is_some(),
-        version: exiftool
-            .as_deref()
-            .and_then(|p| get_version_line(p, &["-ver"]))
-            .or(Some("Installed".to_string()))
-            .filter(|_| exiftool.is_some()),
-    });
-
-    // ImageMagick can be `magick` (IM7) or `convert` (IM6)
-    let imagemagick = find_binary(
-        &["magick.exe", "magick", "convert.exe", "convert"],
-        &["magick", "convert"],
-    );
-    deps.push(DependencyStatus {
-        name: "imagemagick".to_string(),
-        found: imagemagick.is_some(),
-        version: imagemagick
-            .as_deref()
-            .and_then(|p| get_version_line(p, &["-version"]))
-            .or(Some("Installed".to_string()))
-            .filter(|_| imagemagick.is_some()),
-    });
-
-    let pandoc = find_binary(&["pandoc.exe", "pandoc"], &["pandoc"]);
-    deps.push(DependencyStatus {
-        name: "pandoc".to_string(),
-        found: pandoc.is_some(),
-        version: pandoc
-            .as_deref()
-            .and_then(|p| get_version_line(p, &["--version"]))
-            .or(Some("Installed".to_string()))
-            .filter(|_| pandoc.is_some()),
-    });
-
-    // Windows: `pdftotext.exe` (Xpdf). Linux: typically `pdftotext` (poppler-utils).
-    let pdftotext = find_binary(&["pdftotext.exe", "pdftotext"], &["pdftotext"]);
-    deps.push(DependencyStatus {
-        name: "xpdf".to_string(),
-        found: pdftotext.is_some(),
-        version: pdftotext
-            .as_deref()
-            .and_then(|p| get_version_line(p, &["-v"]))
-            .or(Some("Installed".to_string()))
-            .filter(|_| pdftotext.is_some()),
-    });
-
-    // Python/pdf2docx are usually system-level; keep it permissive so the UI isn't blocked.
-    deps.push(DependencyStatus {
-        name: "python".to_string(),
-        found: find_in_path(&["python", "python3", "py"]).is_some(),
-        version: Some("Installed".to_string()),
-    });
-    deps.push(DependencyStatus {
-        name: "pdf2docx".to_string(),
-        found: true,
-        version: Some("Installed".to_string()),
-    });
+    if let Ok(mut guard) = DEPENDENCY_CACHE.lock() {
+        *guard = Some(deps.clone());
+    }
 
     deps
 }
@@ -190,9 +280,14 @@ async fn get_missing_dependencies() -> Vec<String> {
 }
 
 fn detect_gpus_sync() -> Vec<GpuInfo> {
+    if let Ok(guard) = GPU_CACHE.lock() {
+        if let Some(cached) = guard.as_ref() {
+            return cached.clone();
+        }
+    }
+
     let mut gpus = Vec::new();
 
-    // Windows-only native query.
     #[cfg(target_os = "windows")]
     {
         if let Ok(output) = Command::new("wmic")
@@ -222,7 +317,6 @@ fn detect_gpus_sync() -> Vec<GpuInfo> {
         }
     }
 
-    // Linux-only query using lspci
     #[cfg(target_os = "linux")]
     {
         if let Ok(output) = Command::new("lspci").output() {
@@ -260,6 +354,10 @@ fn detect_gpus_sync() -> Vec<GpuInfo> {
             name: "Software Rendering / Unknown GPU".to_string(),
             vendor: "Unknown".to_string(),
         });
+    }
+
+    if let Ok(mut guard) = GPU_CACHE.lock() {
+        *guard = Some(gpus.clone());
     }
 
     gpus
@@ -364,38 +462,71 @@ fn start_conversion_sync(payload: serde_json::Value, window: tauri::Window) -> s
 }
 
 #[tauri::command]
-fn download_dependency(dep_name: String) -> serde_json::Value {
-    match crate::downloader::handle_download_dependency(dep_name) {
-        Ok(_) => serde_json::json!({ "success": true }),
-        Err(e) => serde_json::json!({ "success": false, "error": e }),
-    }
+fn cancel_conversion(task_id: String) -> serde_json::Value {
+    let cancelled = crate::engine::cancel_task_process(&task_id);
+    serde_json::json!({ "success": cancelled })
 }
 
 #[tauri::command]
-fn delete_all_dependencies() -> serde_json::Value {
-    let mut check = false;
+async fn download_dependency(dep_name: String, window: tauri::Window) -> serde_json::Value {
+    tauri::async_runtime::spawn_blocking(move || {
+        let emit_name = dep_name.to_lowercase();
+        let win = window.clone();
+        let res = match crate::downloader::handle_download_dependency_with_progress(
+            dep_name,
+            move |pct, dl, total| {
+                let _ = win.emit(
+                    "fromMain",
+                    serde_json::json!({
+                        "type": "downloadProgress",
+                        "depName": emit_name,
+                        "percent": pct,
+                        "downloadedBytes": dl,
+                        "totalBytes": total
+                    }),
+                );
+            },
+        ) {
+            Ok(_) => serde_json::json!({ "success": true }),
+            Err(e) => serde_json::json!({ "success": false, "error": e }),
+        };
+        invalidate_dependency_cache();
+        res
+    })
+    .await
+    .unwrap_or_else(|e| serde_json::json!({ "success": false, "error": e.to_string() }))
+}
 
-    for i in &candidate_bin_dirs() {
-        if i.exists() {
-            let _ = std::fs::remove_dir_all(i);
-            check = true;
-            break;
+#[tauri::command]
+async fn delete_all_dependencies() -> serde_json::Value {
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut check = false;
+        for i in &candidate_bin_dirs() {
+            if i.exists() {
+                let _ = std::fs::remove_dir_all(i);
+                check = true;
+            }
         }
-    }
+        invalidate_dependency_cache();
+        if check {
+            serde_json::json!({ "success": true })
+        } else {
+            serde_json::json!({ "Failure": true })
+        }
+    })
+    .await
+    .unwrap_or_else(|e| serde_json::json!({ "Failure": true, "error": e.to_string() }))
+}
 
-    if check == true {
-        println!("Deleting all dependencies");
-        serde_json::json!({ "success": true })
-    } else {
-        println!("Error occured, could not locate bin folder with dependencies, required manual intervension!!!");
-        serde_json::json!({ "Failure": true })
-    }
+#[tauri::command]
+async fn run_self_test() -> Result<selftest::SelfTestReport, String> {
+    tauri::async_runtime::spawn_blocking(selftest::run_all_tests)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 fn select_folder() -> Option<String> {
-    // TODO: Replace with a real folder picker (dialog plugin).
-    // For now, return a sane platform-specific default.
     #[cfg(target_os = "windows")]
     {
         return Some("C:\\Converted Files".to_string());
@@ -495,9 +626,11 @@ fn window_maximize(window: tauri::Window) {
     }
 }
 
+/// Discord-style close behavior: hide the window to the system tray / background
+/// so reopening Shift is instantaneous.
 #[tauri::command]
 fn window_close(window: tauri::Window) {
-    let _ = window.close();
+    let _ = window.hide();
 }
 
 #[tauri::command]
@@ -513,70 +646,78 @@ struct InitStatus {
 }
 
 #[tauri::command]
-fn initialize_output_directories(app: tauri::AppHandle) -> Result<InitStatus, String> {
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .map_err(|e| format!("Could not resolve user home directory: {}", e))?;
-    let home_path = std::path::PathBuf::from(home);
-    let converted_files_dir = home_path.join("Converted Files");
+async fn initialize_output_directories(app: tauri::AppHandle) -> Result<InitStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .map_err(|e| format!("Could not resolve user home directory: {}", e))?;
+        let home_path = std::path::PathBuf::from(home);
+        let converted_files_dir = home_path.join("Converted Files");
 
-    let subdirs = vec!["Videos", "Audio", "Images", "Documents"];
+        let subdirs = vec!["Videos", "Audio", "Images", "Documents"];
 
-    let app_config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    if !app_config_dir.exists() {
-        std::fs::create_dir_all(&app_config_dir)
-            .map_err(|e| format!("Failed to create config dir: {}", e))?;
-    }
-    let flag_file = app_config_dir.join("init_flag.txt");
-
-    let previously_initialized = flag_file.exists();
-    let mut missing = false;
-    for sub in &subdirs {
-        if !converted_files_dir.join(sub).exists() {
-            missing = true;
-            break;
+        let app_config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+        if !app_config_dir.exists() {
+            std::fs::create_dir_all(&app_config_dir)
+                .map_err(|e| format!("Failed to create config dir: {}", e))?;
         }
-    }
+        let flag_file = app_config_dir.join("init_flag.txt");
 
-    let mut first_run = false;
-    let mut recreated = false;
-
-    if missing {
-        if previously_initialized {
-            recreated = true;
-        } else {
-            first_run = true;
-        }
-
+        let previously_initialized = flag_file.exists();
+        let mut missing = false;
         for sub in &subdirs {
-            let path = converted_files_dir.join(sub);
-            std::fs::create_dir_all(&path)
-                .map_err(|e| format!("Failed to create output subdirectory {}: {}", sub, e))?;
+            if !converted_files_dir.join(sub).exists() {
+                missing = true;
+                break;
+            }
         }
 
-        if !previously_initialized {
-            std::fs::write(&flag_file, "initialized")
-                .map_err(|e| format!("Failed to write initialization flag: {}", e))?;
+        let mut first_run = false;
+        let mut recreated = false;
+
+        if missing {
+            if previously_initialized {
+                recreated = true;
+            } else {
+                first_run = true;
+            }
+
+            for sub in &subdirs {
+                let path = converted_files_dir.join(sub);
+                std::fs::create_dir_all(&path)
+                    .map_err(|e| format!("Failed to create output subdirectory {}: {}", sub, e))?;
+            }
+
+            if !previously_initialized {
+                std::fs::write(&flag_file, "initialized")
+                    .map_err(|e| format!("Failed to write initialization flag: {}", e))?;
+            }
         }
-    }
 
-    let paths = subdirs
-        .iter()
-        .map(|sub| converted_files_dir.join(sub).to_string_lossy().into_owned())
-        .collect();
+        let paths = subdirs
+            .iter()
+            .map(|sub| converted_files_dir.join(sub).to_string_lossy().into_owned())
+            .collect();
 
-    Ok(InitStatus {
-        first_run,
-        recreated,
-        paths,
+        Ok(InitStatus {
+            first_run,
+            recreated,
+            paths,
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn get_file_size(path: String) -> Result<u64, String> {
-    std::fs::metadata(&path)
-        .map(|m| m.len())
-        .map_err(|e| e.to_string())
+async fn get_file_size(path: String) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::metadata(&path)
+            .map(|m| m.len())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -594,20 +735,91 @@ fn open_default_file_manager() -> Result<(), String> {
     Ok(())
 }
 
+fn setup_system_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let open_item = MenuItem::with_id(app, "open", "Open Shift", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit Shift", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+
+    let mut builder = TrayIconBuilder::new()
+        .menu(&menu)
+        .tooltip("Shift — Universal File Converter")
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
+            "quit" => {
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+
+    let _ = builder.build(app)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Headless CLI fast-path: `Shift <file> to <format>`, `Shift test`, `Shift check`, etc.
+    if let Some(exit_code) = cli::maybe_handle_cli() {
+        std::process::exit(exit_code);
+    }
+
+    let start_hidden = std::env::args()
+        .skip(1)
+        .any(|a| matches!(a.as_str(), "--background" | "--tray" | "--minimized"));
+
+    // Pre-warm dependency and GPU caches in the background so Settings opens in 0ms
+    std::thread::spawn(|| {
+        let _ = check_dependencies_sync();
+        let _ = detect_gpus_sync();
+    });
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .setup(|app| {
-            #[cfg(target_os = "linux")]
-            {
-                use tauri::Manager;
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
+        .setup(move |app| {
+            let _ = setup_system_tray(app);
+
+            if let Some(window) = app.get_webview_window("main") {
+                if start_hidden {
+                    let _ = window.hide();
+                } else {
+                    #[cfg(target_os = "linux")]
+                    {
+                        let _ = window.show();
+                    }
                 }
             }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             preview::read_image_preview,
@@ -616,8 +828,10 @@ pub fn run() {
             detect_gpus,
             get_target_formats,
             start_conversion,
+            cancel_conversion,
             download_dependency,
             delete_all_dependencies,
+            run_self_test,
             select_folder,
             save_silent,
             read_metadata,
