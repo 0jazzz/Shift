@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AnimatePresence, motion } from 'framer-motion'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useShallow } from 'zustand/react/shallow'
-import { Loader2, Play, Square, Trash2 } from 'lucide-react'
+import { Loader2, Play, Square, Trash2, Layers } from 'lucide-react'
 import Header from './components/Header'
 import HeroDropZone from './components/HeroDropZone'
 import SettingsDrawer from './components/SettingsDrawer'
@@ -19,6 +19,62 @@ const MetadataModal = lazy(() => import('./components/MetadataModal'))
 
 type InitNotice = { type: 'info' | 'warning'; message: string }
 type ProgressUpdate = { id: string; updates: Partial<Task> }
+
+const FALLBACK_FORMATS: Record<string, string[]> = {
+    mp4: ['MP4', 'MKV', 'AVI', 'MOV', 'WEBM', 'GIF', 'MP3', 'WAV', 'AAC', 'FLAC', 'OGG', 'M4A'],
+    mkv: ['MP4', 'MKV', 'AVI', 'MOV', 'WEBM', 'GIF', 'MP3', 'WAV', 'AAC', 'FLAC', 'OGG', 'M4A'],
+    avi: ['MP4', 'MKV', 'AVI', 'MOV', 'WEBM', 'GIF', 'MP3', 'WAV', 'AAC', 'FLAC', 'OGG', 'M4A'],
+    mov: ['MP4', 'MKV', 'AVI', 'MOV', 'WEBM', 'GIF', 'MP3', 'WAV', 'AAC', 'FLAC', 'OGG', 'M4A'],
+    webm: ['MP4', 'MKV', 'AVI', 'MOV', 'WEBM', 'GIF', 'MP3', 'WAV', 'AAC', 'FLAC', 'OGG', 'M4A'],
+    mp3: ['MP3', 'WAV', 'AAC', 'FLAC', 'OGG', 'M4A'],
+    wav: ['MP3', 'WAV', 'AAC', 'FLAC', 'OGG', 'M4A'],
+    flac: ['MP3', 'WAV', 'AAC', 'FLAC', 'OGG', 'M4A'],
+    aac: ['MP3', 'WAV', 'AAC', 'FLAC', 'OGG', 'M4A'],
+    ogg: ['MP3', 'WAV', 'AAC', 'FLAC', 'OGG', 'M4A'],
+    m4a: ['MP3', 'WAV', 'AAC', 'FLAC', 'OGG', 'M4A'],
+    jpg: ['JPG', 'PNG', 'WEBP', 'GIF', 'BMP', 'TIFF', 'ICO', 'AVIF'],
+    jpeg: ['JPG', 'PNG', 'WEBP', 'GIF', 'BMP', 'TIFF', 'ICO', 'AVIF'],
+    png: ['JPG', 'PNG', 'WEBP', 'GIF', 'BMP', 'TIFF', 'ICO', 'AVIF'],
+    webp: ['JPG', 'PNG', 'WEBP', 'GIF', 'BMP', 'TIFF', 'ICO', 'AVIF'],
+    gif: ['JPG', 'PNG', 'WEBP', 'GIF', 'BMP', 'TIFF', 'MP4'],
+    bmp: ['JPG', 'PNG', 'WEBP', 'GIF', 'BMP', 'TIFF', 'ICO'],
+    tiff: ['JPG', 'PNG', 'WEBP', 'GIF', 'BMP', 'TIFF'],
+    tif: ['JPG', 'PNG', 'WEBP', 'GIF', 'BMP', 'TIFF'],
+    ico: ['PNG', 'JPG', 'WEBP', 'BMP', 'ICO'],
+    avif: ['PNG', 'JPG', 'WEBP', 'AVIF'],
+    svg: ['PNG', 'JPG', 'WEBP', 'ICO'],
+    pdf: ['DOCX', 'TXT', 'PNG', 'JPG'],
+    docx: ['PDF', 'TXT', 'HTML', 'MD', 'ODT', 'RTF', 'EPUB'],
+    doc: ['PDF', 'DOCX', 'TXT', 'HTML', 'MD', 'ODT', 'RTF'],
+    txt: ['PDF', 'DOCX', 'HTML', 'MD', 'ODT', 'RTF'],
+    md: ['PDF', 'DOCX', 'HTML', 'TXT', 'ODT', 'RTF', 'EPUB'],
+    html: ['PDF', 'DOCX', 'TXT', 'MD', 'ODT'],
+    odt: ['PDF', 'DOCX', 'TXT', 'HTML', 'MD', 'RTF'],
+    rtf: ['PDF', 'DOCX', 'TXT', 'HTML', 'MD', 'ODT'],
+    epub: ['PDF', 'DOCX', 'TXT', 'HTML', 'MD'],
+}
+
+// Cache target format lookups by extension so dropping 100 files doesn't fire 100 redundant IPC calls
+const formatLookupCache = new Map<string, Promise<string[]>>()
+
+function lookupTargetFormats(extension: string): Promise<string[]> {
+    const ext = extension.toLowerCase()
+    const cached = formatLookupCache.get(ext)
+    if (cached) return cached
+
+    const request = (async () => {
+        try {
+            const result = await window.electron?.invoke<string[]>('getTargetFormats', ext)
+            if (Array.isArray(result) && result.length > 0) return result
+            return FALLBACK_FORMATS[ext] ?? []
+        } catch {
+            return FALLBACK_FORMATS[ext] ?? []
+        }
+    })()
+
+    formatLookupCache.set(ext, request)
+    return request
+}
 
 const outputCategory = (format: string): 'video' | 'audio' | 'image' | 'doc' => {
     if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'wmv', 'flv'].includes(format)) return 'video'
@@ -42,6 +98,8 @@ function App() {
         editingTaskId,
         setEditingTask,
         setOutputPath,
+        qualityPreset,
+        setQualityPreset,
     } = useAppStore(useShallow(state => ({
         tasks: state.tasks,
         addTasks: state.addTasks,
@@ -56,6 +114,8 @@ function App() {
         editingTaskId: state.editingTaskId,
         setEditingTask: state.setEditingTask,
         setOutputPath: state.setOutputPath,
+        qualityPreset: state.qualityPreset,
+        setQualityPreset: state.setQualityPreset,
     })))
 
     const [missingDeps, setMissingDeps] = useState<string[]>([])
@@ -72,7 +132,7 @@ function App() {
 
     const shouldStop = useRef(false)
     const conversionRunning = useRef(false)
-    const activeTaskId = useRef<string | null>(null)
+    const activeTaskIds = useRef<Set<string>>(new Set())
     const pausedRef = useRef(false)
     const pauseResolver = useRef<(() => void) | null>(null)
     const activeBatchIds = useRef<Set<string>>(new Set())
@@ -159,13 +219,13 @@ function App() {
         if (!window.electron?.receive) return
 
         const flushProgress = () => {
-            const updates = Array.from(pendingProgress.current.values()).filter(update => update.id === activeTaskId.current)
+            const updates = Array.from(pendingProgress.current.values()).filter(update => activeTaskIds.current.has(update.id))
             pendingProgress.current.clear()
             progressFrame.current = null
             updateTasks(updates)
         }
         const handler = (data: { type?: string; taskId?: string; percent?: number; status?: Task['status'] }) => {
-            if (data.type !== 'conversionProgress' || !data.taskId || data.taskId !== activeTaskId.current) return
+            if (data.type !== 'conversionProgress' || !data.taskId || !activeTaskIds.current.has(data.taskId)) return
             pendingProgress.current.set(data.taskId, {
                 id: data.taskId,
                 updates: {
@@ -200,14 +260,18 @@ function App() {
             return
         }
 
-        const newTasks: Task[] = incoming.map(({ file, path }) => ({
-            id: crypto.randomUUID(),
-            file: { name: file.name, path, browserFile: file instanceof File ? file : undefined },
-            status: 'ready',
-            progress: 0,
-            targetFormat: 'Select',
-            originalSize: Number(file.size) || 0,
-        }))
+        const newTasks: Task[] = incoming.map(({ file, path }) => {
+            const ext = file.name.split('.').pop()?.toLowerCase() || ''
+            return {
+                id: crypto.randomUUID(),
+                file: { name: file.name, path, browserFile: file instanceof File ? file : undefined },
+                status: 'ready',
+                progress: 0,
+                targetFormat: 'Select',
+                originalSize: Number(file.size) || 0,
+                availableFormats: FALLBACK_FORMATS[ext],
+            }
+        })
 
         addTasks(newTasks)
         addLog(`Added ${newTasks.length} file${newTasks.length === 1 ? '' : 's'} to the queue`)
@@ -218,8 +282,8 @@ function App() {
             const updates: Partial<Task> = {}
 
             const [formatsResult, sizeResult] = await Promise.allSettled([
-                window.electron?.invoke<string[]>('getTargetFormats', extension),
-                task.file.path !== task.file.name
+                lookupTargetFormats(extension),
+                task.file.path !== task.file.name && !task.originalSize
                     ? window.electron?.invoke<number>('getFileSize', task.file.path)
                     : Promise.resolve(Number(sourceFile.size) || 0),
             ])
@@ -227,8 +291,10 @@ function App() {
             if (formatsResult.status === 'fulfilled' && Array.isArray(formatsResult.value)) {
                 updates.availableFormats = formatsResult.value
             } else {
-                updates.availableFormats = []
-                updates.error = 'Could not load conversion formats. Remove this file and add it again to retry.'
+                updates.availableFormats = FALLBACK_FORMATS[extension] ?? []
+                if (!updates.availableFormats.length) {
+                    updates.error = 'Could not load conversion formats. Remove this file and add it again to retry.'
+                }
             }
             if (sizeResult.status === 'fulfilled' && typeof sizeResult.value === 'number') {
                 updates.originalSize = sizeResult.value
@@ -297,6 +363,14 @@ function App() {
         window.setTimeout(() => setSplashReady(true), 500)
     }, [])
 
+    const handleRemoveTask = useCallback((id: string) => {
+        if (activeTaskIds.current.has(id)) {
+            void window.electron?.invoke('cancelConversion', id)
+            activeTaskIds.current.delete(id)
+        }
+        removeTask(id)
+    }, [removeTask])
+
     const handleQuitConfirm = async () => {
         const { autoSaveLogs, logs } = useAppStore.getState()
         if (autoSaveLogs && logs.length > 0) {
@@ -306,7 +380,11 @@ function App() {
         setIsPaused(false)
         pausedRef.current = false
         setShowQuitConfirm(false)
-        useAppStore.getState().tasks.filter(task => task.id !== activeTaskId.current).forEach(task => removeTask(task.id))
+        for (const id of Array.from(activeTaskIds.current)) {
+            void window.electron?.invoke('cancelConversion', id)
+        }
+        activeTaskIds.current.clear()
+        useAppStore.getState().tasks.filter(task => task.status !== 'done').forEach(task => removeTask(task.id))
         pauseResolver.current?.()
     }
 
@@ -334,74 +412,94 @@ function App() {
         addLog(`Starting ${tasksToConvert.length}-file conversion`)
 
         const currentOutputPaths = useAppStore.getState().outputPaths
+        const currentGpuPreference = useAppStore.getState().gpuPreference
+        const currentQualityPreset = useAppStore.getState().qualityPreset
 
-        for (let index = 0; index < tasksToConvert.length; index += 1) {
-            const task = useAppStore.getState().tasks.find(item => item.id === tasksToConvert[index].id)
-            if (!task) continue
-            if (shouldStop.current) break
-            if (pausedRef.current) {
-                await new Promise<void>(resolve => { pauseResolver.current = resolve })
+        // Use up to 3 concurrent workers for non-video tasks (images/docs/audio),
+        // or 1 worker if any task in the batch is a heavy video encode.
+        const hasVideoTask = tasksToConvert.some(t => outputCategory(t.targetFormat.toLowerCase()) === 'video')
+        const concurrency = hasVideoTask ? 1 : Math.min(3, tasksToConvert.length)
+        let cursor = 0
+
+        const runWorker = async () => {
+            while (cursor < tasksToConvert.length) {
+                const index = cursor
+                cursor += 1
+
+                const task = useAppStore.getState().tasks.find(item => item.id === tasksToConvert[index].id)
+                if (!task) continue
                 if (shouldStop.current) break
-            }
-
-            activeTaskId.current = task.id
-            updateTask(task.id, { status: 'converting', progress: 0, error: undefined })
-            const format = task.targetFormat.toLowerCase()
-            const type = outputCategory(format)
-            let outputDir = currentOutputPaths[type]
-
-            if (!outputDir.trim()) {
-                const lastSlash = Math.max(task.file.path.lastIndexOf('/'), task.file.path.lastIndexOf('\\'))
-                const sourceDir = lastSlash > 0 ? task.file.path.substring(0, lastSlash) : '.'
-                const typeFolder = { video: 'Videos', audio: 'Audio', image: 'Images', doc: 'Documents' }[type]
-                const separator = task.file.path.includes('\\') ? '\\' : '/'
-                outputDir = `${sourceDir}${separator}Converted Files${separator}${typeFolder}`
-            }
-
-            try {
-                const result = await window.electron.invoke('startConversion', {
-                    taskId: task.id,
-                    inputPath: task.file.path,
-                    targetFormat: task.targetFormat,
-                    outputDir,
-                    metadata: task.metadata,
-                }) as { success: boolean; error?: string; outputPath?: string; outputSize?: number }
-                activeTaskId.current = null
-                pendingProgress.current.delete(task.id)
-
-                if (!result.success) {
-                    updateTask(task.id, { status: 'error', progress: 0, error: result.error || 'Conversion failed' })
-                    addLog(`ERROR: ${task.file.name} — ${result.error || 'Conversion failed'}`)
-                    continue
+                if (pausedRef.current) {
+                    await new Promise<void>(resolve => { pauseResolver.current = resolve })
+                    if (shouldStop.current) break
                 }
 
-                updateTask(task.id, {
-                    status: 'done',
-                    progress: 100,
-                    outputPath: result.outputPath,
-                    convertedSize: result.outputSize,
-                })
+                activeTaskIds.current.add(task.id)
+                updateTask(task.id, { status: 'converting', progress: 0, error: undefined })
+                const format = task.targetFormat.toLowerCase()
+                const type = outputCategory(format)
+                let outputDir = currentOutputPaths[type]
 
-                addToArchive({
-                    id: crypto.randomUUID(),
-                    name: task.file.name,
-                    format: task.targetFormat,
-                    timestamp: Date.now(),
-                    outputPath: result.outputPath || '',
-                    type,
-                    sessionId,
-                    batchIndex: index + 1,
-                    batchTotal: tasksToConvert.length,
-                })
-                addLog(`SUCCESS: ${task.file.name}`)
-            } catch (error) {
-                activeTaskId.current = null
-                pendingProgress.current.delete(task.id)
-                const message = error instanceof Error ? error.message : String(error)
-                updateTask(task.id, { status: 'error', progress: 0, error: message })
-                addLog(`ERROR: ${task.file.name} — ${message}`)
+                if (!outputDir.trim()) {
+                    const lastSlash = Math.max(task.file.path.lastIndexOf('/'), task.file.path.lastIndexOf('\\'))
+                    const sourceDir = lastSlash > 0 ? task.file.path.substring(0, lastSlash) : '.'
+                    const typeFolder = { video: 'Videos', audio: 'Audio', image: 'Images', doc: 'Documents' }[type]
+                    const separator = task.file.path.includes('\\') ? '\\' : '/'
+                    outputDir = `${sourceDir}${separator}Converted Files${separator}${typeFolder}`
+                }
+
+                try {
+                    const result = await window.electron.invoke('startConversion', {
+                        taskId: task.id,
+                        inputPath: task.file.path,
+                        targetFormat: task.targetFormat,
+                        outputDir,
+                        metadata: task.metadata,
+                        gpuPreference: currentGpuPreference,
+                        qualityPreset: currentQualityPreset,
+                    }) as { success: boolean; error?: string; outputPath?: string; outputSize?: number }
+                    activeTaskIds.current.delete(task.id)
+                    pendingProgress.current.delete(task.id)
+
+                    if (shouldStop.current) break
+
+                    if (!result.success) {
+                        updateTask(task.id, { status: 'error', progress: 0, error: result.error || 'Conversion failed' })
+                        addLog(`ERROR: ${task.file.name} — ${result.error || 'Conversion failed'}`)
+                        continue
+                    }
+
+                    updateTask(task.id, {
+                        status: 'done',
+                        progress: 100,
+                        outputPath: result.outputPath,
+                        convertedSize: result.outputSize,
+                    })
+
+                    addToArchive({
+                        id: crypto.randomUUID(),
+                        name: task.file.name,
+                        format: task.targetFormat,
+                        timestamp: Date.now(),
+                        outputPath: result.outputPath || '',
+                        type,
+                        sessionId,
+                        batchIndex: index + 1,
+                        batchTotal: tasksToConvert.length,
+                    })
+                    addLog(`SUCCESS: ${task.file.name}`)
+                } catch (error) {
+                    activeTaskIds.current.delete(task.id)
+                    pendingProgress.current.delete(task.id)
+                    if (shouldStop.current) break
+                    const message = error instanceof Error ? error.message : String(error)
+                    updateTask(task.id, { status: 'error', progress: 0, error: message })
+                    addLog(`ERROR: ${task.file.name} — ${message}`)
+                }
             }
         }
+
+        await Promise.all(Array.from({ length: concurrency }, () => runWorker()))
 
         if (shouldStop.current) {
             addLog('Batch conversion stopped')
@@ -442,102 +540,151 @@ function App() {
                 <HeroDropZone onFileDrop={handleFileDrop} compact={tasks.length > 0} />
 
                 {tasks.length > 0 && (
-                    <section className="flex-1 min-h-0 flex flex-col rounded-xl border border-[#242424] bg-[#0a0a0a]/50 overflow-hidden" aria-label="Conversion queue">
-                    <div className="queue-heading flex flex-wrap items-center justify-between gap-3 px-4 py-2 border-b border-[#242424] bg-[#111] shrink-0">
-                        <div className="flex items-center gap-4">
-                            <div className="flex items-center gap-2">
-                                <span className="font-bold tracking-wider text-neutral-300 text-xs text-nowrap">CONVERSION_QUEUE</span>
-                                <span className="text-neutral-500 text-xs text-nowrap">({tasks.length} {tasks.length === 1 ? 'file' : 'files'})</span>
+                    <section
+                        className="flex-1 min-h-0 flex flex-col rounded-md border border-[#1f1f1f] bg-[#0a0a0a] overflow-hidden font-mono"
+                        aria-label="Conversion queue"
+                    >
+                        <div className="queue-heading flex flex-wrap items-center justify-between gap-3 px-3.5 py-2 border-b border-[#1f1f1f] bg-[#111] shrink-0">
+                            <div className="flex items-center gap-3">
+                                <div className="flex items-center gap-2">
+                                    <Layers className="w-3.5 h-3.5 text-blue-400" />
+                                    <span className="font-bold tracking-wider text-neutral-200 text-xs text-nowrap">
+                                        CONVERSION_QUEUE
+                                    </span>
+                                    <span className="bg-[#1a1a1a] border border-[#262626] px-2 py-0.5 rounded text-[10px] text-neutral-400 tabular-nums text-nowrap">
+                                        {tasks.length} {tasks.length === 1 ? 'FILE' : 'FILES'}
+                                    </span>
+                                </div>
+
+                                <div className="h-3.5 w-px bg-[#222] hidden sm:block" />
+
+                                <span className="text-[10px] text-neutral-500 hidden sm:inline tabular-nums">
+                                    {queueStats.configured}/{tasks.length} CONFIGURED
+                                </span>
                             </div>
 
-                            <div className="h-4 w-px bg-neutral-800" />
-
-                            <div className="relative group">
-                                <button
-                                    onClick={removeAllTasks}
-                                    disabled={isConverting}
-                                    className={`h-10 px-2 rounded flex items-center gap-2 text-xs font-medium transition-colors ${isConverting
-                                        ? 'text-neutral-600 cursor-not-allowed'
-                                        : 'text-neutral-500 hover:text-red-400'
-                                        }`}
+                            <div className="flex items-center gap-2">
+                                <div
+                                    className="hidden md:flex items-center bg-[#151515] border border-[#262626] rounded p-0.5 text-[10px]"
+                                    title="Output Quality / Size Preset"
                                 >
-                                    <Trash2 className="w-4 h-4" />
-                                    <span>CLEAR ALL</span>
-                                </button>
-                                {isConverting && (
-                                    <div className="absolute top-full left-0 mt-2 px-2 py-1 bg-[#222] border border-[#333] text-neutral-300 text-[10px] rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-50">
-                                        Functionality not available during conversion
+                                    {(['high', 'balanced', 'compact'] as const).map((preset) => (
+                                        <button
+                                            key={preset}
+                                            type="button"
+                                            onClick={() => setQualityPreset(preset)}
+                                            className={`px-2 py-0.5 rounded uppercase transition-colors ${
+                                                qualityPreset === preset
+                                                    ? 'bg-[#282828] text-neutral-200 border border-[#3a3a3a]'
+                                                    : 'text-neutral-500 hover:text-neutral-300 border border-transparent'
+                                            }`}
+                                        >
+                                            {preset}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                {batchOptions.length > 0 && (
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-[11px] text-neutral-400 whitespace-nowrap">
+                                            Convert all to:
+                                        </span>
+                                        <SmartDropdown
+                                            value={batchFormat}
+                                            options={batchOptions}
+                                            onChange={handleBatchFormat}
+                                            align="right"
+                                            placeholderText="BATCH FMT"
+                                        />
+                                        <div className="h-3.5 w-px bg-[#222]" />
                                     </div>
                                 )}
-                            </div>
-                        </div>
 
-                        <div className="flex items-center gap-3">
-                            {batchOptions.length > 0 && (
-                                <div className="flex items-center gap-2">
-                                    <span className="text-xs text-neutral-400 font-medium whitespace-nowrap">Convert all to:</span>
-                                    <SmartDropdown
-                                        value={batchFormat}
-                                        options={batchOptions}
-                                        onChange={handleBatchFormat}
-                                        align="right"
-                                    />
-                                </div>
-                            )}
-
-                            {queueStats.done > 0 && (
-                                <>
-                                    <div className="h-4 w-px bg-neutral-800" />
+                                {queueStats.done > 0 && (
                                     <button
+                                        type="button"
                                         onClick={clearCompleted}
-                                        className="queue-icon-button"
+                                        className="h-7 px-2.5 rounded bg-[#161616] hover:bg-[#222] border border-[#262626] text-[10px] text-neutral-300 hover:text-white flex items-center gap-1.5 transition-colors"
                                         aria-label="Clear completed files"
                                         title="Clear Completed"
                                     >
-                                        <Trash2 className="w-4 h-4" />
+                                        <Trash2 className="w-3 h-3" />
+                                        <span className="hidden md:inline">CLEAR DONE</span>
                                     </button>
-                                </>
-                            )}
+                                )}
+
+                                <button
+                                    type="button"
+                                    onClick={removeAllTasks}
+                                    disabled={isConverting}
+                                    title={isConverting ? 'Cannot clear during active conversion' : 'Clear all queued files'}
+                                    className={`h-7 px-2.5 rounded border flex items-center gap-1.5 text-[10px] font-medium transition-colors ${
+                                        isConverting
+                                            ? 'bg-[#121212] border-[#1f1f1f] text-neutral-600 cursor-not-allowed'
+                                            : 'bg-[#161616] hover:bg-red-500/15 border-[#262626] hover:border-red-500/35 text-neutral-400 hover:text-red-400'
+                                    }`}
+                                >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>CLEAR ALL</span>
+                                </button>
+                            </div>
                         </div>
-                    </div>
-                        <TaskList tasks={tasks} onRemove={removeTask} onFormatChange={handleFormatChange} onEditMetadata={setEditingTask} />
+
+                        <TaskList
+                            tasks={tasks}
+                            onRemove={handleRemoveTask}
+                            onFormatChange={handleFormatChange}
+                            onEditMetadata={setEditingTask}
+                        />
                     </section>
                 )}
 
                 {tasks.length > 0 && (
-                    <div className="conversion-footer flex items-center gap-2 h-12 shrink-0 relative z-10">
-                        <motion.button
+                    <div className="conversion-footer flex items-center gap-2 h-11 shrink-0 relative z-10 font-mono">
+                        <button
+                            type="button"
                             onClick={isPaused ? handleResume : handleConvertAll}
                             disabled={!canConvert || (isConverting && !isPaused)}
-                            className={`h-full rounded-xl font-medium text-sm flex items-center justify-center gap-2 transition-colors relative overflow-hidden group
-                                ${queueStats.configured > 0 || isConverting
-                                    ? (tasks.length > 1 && isConverting ? 'bg-[#0a0a0a] text-white border border-white/10' : 'bg-accent hover:bg-accent/90 text-white shadow-lg shadow-accent/20')
-                                    : 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
-                                }`}
-                            style={{ flexGrow: 1 }}
+                            className={`h-full flex-1 rounded-md font-semibold text-xs tracking-wider uppercase flex items-center justify-center gap-2 transition-all relative overflow-hidden ${
+                                queueStats.configured > 0 || isConverting
+                                    ? tasks.length > 1 && isConverting
+                                        ? 'bg-[#0d1322] text-white border border-blue-500/40'
+                                        : 'bg-blue-600 hover:bg-blue-500 text-white border border-blue-400/30 shadow-[0_0_20px_rgba(37,99,235,0.2)]'
+                                    : 'bg-[#111] border border-[#222] text-neutral-500 cursor-not-allowed'
+                            }`}
                         >
                             {isConverting || isPaused ? (
                                 <>
                                     {tasks.length > 1 && !isPaused && (
                                         <div
-                                            className="absolute inset-y-0 left-0 bg-accent/90 transition-[width] duration-100 ease-linear"
+                                            className="absolute inset-y-0 left-0 bg-blue-600/80 transition-[width] duration-100 ease-linear"
                                             style={{ width: `${overallProgress}%` }}
                                         />
                                     )}
-                                    <span className="relative z-10 flex items-center gap-2 drop-shadow-md">
-                                        {!isPaused && <Loader2 className="w-4 h-4 animate-spin" />}
+                                    <span className="relative z-10 flex items-center gap-2">
+                                        {!isPaused && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                                         {tasks.length > 1
-                                            ? (isPaused ? 'Resume Conversion' : `Converting... ${overallProgress}%`)
-                                            : (isPaused ? 'Resume' : 'Converting...')}
+                                            ? isPaused
+                                                ? 'RESUME CONVERSION'
+                                                : `CONVERTING BATCH... ${overallProgress}%`
+                                            : isPaused
+                                                ? 'RESUME'
+                                                : 'CONVERTING...'}
                                     </span>
                                 </>
                             ) : (
                                 <div className="relative z-10 flex items-center gap-2">
-                                    <Play className="w-4 h-4 fill-current" />
-                                    {tasks.length > 1 ? `Convert All (${queueStats.configured})` : 'Convert'}
+                                    <Play className="w-3.5 h-3.5 fill-current" />
+                                    <span>
+                                        {queueStats.configured === 0
+                                            ? 'SELECT TARGET FORMAT TO START'
+                                            : tasks.length > 1
+                                                ? `CONVERT ALL (${queueStats.configured} ${queueStats.configured === 1 ? 'FILE' : 'FILES'})`
+                                                : `CONVERT TO ${tasks.find(t => t.availableFormats?.includes(t.targetFormat))?.targetFormat || ''}`}
+                                    </span>
                                 </div>
                             )}
-                        </motion.button>
+                        </button>
 
                         <AnimatePresence>
                             {(isConverting || isPaused) && (
@@ -547,14 +694,14 @@ function App() {
                                     exit={{ width: 0, opacity: 0, marginLeft: 0 }}
                                     transition={{ duration: 0.14 }}
                                     onClick={handlePauseOrQuit}
-                                    className={`h-full border rounded-xl flex items-center justify-center whitespace-nowrap overflow-hidden transition-colors px-4
-                                        ${isPaused
-                                            ? 'bg-red-500 hover:bg-red-600 text-white border-red-600'
-                                            : 'bg-red-500/10 hover:bg-red-500/20 border-red-500/50 text-red-500'
-                                        }`}
+                                    className={`h-full border rounded-md flex items-center justify-center whitespace-nowrap overflow-hidden transition-colors px-4 text-xs font-semibold tracking-wider uppercase ${
+                                        isPaused
+                                            ? 'bg-red-600 hover:bg-red-500 text-white border-red-500'
+                                            : 'bg-red-500/10 hover:bg-red-500/20 border-red-500/40 text-red-400'
+                                    }`}
                                 >
-                                    <Square className="w-4 h-4 fill-current" />
-                                    <span className="ml-2 font-medium hidden sm:inline">{isPaused ? 'End batch' : 'Pause queue'}</span>
+                                    <Square className="w-3.5 h-3.5 fill-current" />
+                                    <span className="ml-2 hidden sm:inline">{isPaused ? 'END BATCH' : 'PAUSE QUEUE'}</span>
                                 </motion.button>
                             )}
                         </AnimatePresence>
@@ -567,31 +714,31 @@ function App() {
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}
-                            className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center font-sans"
+                            className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center font-mono p-4"
                         >
                             <motion.div
                                 initial={{ scale: 0.96, opacity: 0 }}
                                 animate={{ scale: 1, opacity: 1 }}
                                 exit={{ scale: 0.96, opacity: 0 }}
                                 transition={{ duration: 0.14 }}
-                                className="bg-[#111] border border-neutral-800 rounded-xl p-6 shadow-2xl max-w-sm w-full"
+                                className="bg-[#0e0e0e] border border-[#262626] rounded-lg p-5 shadow-2xl max-w-sm w-full"
                             >
-                                <h3 className="text-lg font-bold text-white mb-2">End this batch?</h3>
-                                <p className="text-neutral-400 text-sm mb-6">
+                                <h3 className="text-sm font-bold text-white mb-2 tracking-wider uppercase">End this batch?</h3>
+                                <p className="text-neutral-400 text-xs mb-5 leading-relaxed">
                                     The current file will finish safely. All other files will be removed from the queue; completed outputs stay on disk.
                                 </p>
-                                <div className="flex items-center gap-3">
+                                <div className="flex items-center gap-2.5">
                                     <button
                                         onClick={() => setShowQuitConfirm(false)}
-                                        className="flex-1 px-4 py-2 rounded-lg bg-neutral-800 text-white hover:bg-neutral-700 font-medium text-sm transition-colors"
+                                        className="flex-1 px-4 py-2 rounded bg-[#1a1a1a] border border-[#2a2a2a] text-neutral-200 hover:bg-[#242424] font-medium text-xs transition-colors"
                                     >
-                                        Cancel
+                                        CANCEL
                                     </button>
                                     <button
                                         onClick={handleQuitConfirm}
-                                        className="flex-1 px-4 py-2 rounded-lg bg-red-500 text-white hover:bg-red-600 font-medium text-sm transition-colors"
+                                        className="flex-1 px-4 py-2 rounded bg-red-600 text-white hover:bg-red-500 font-medium text-xs transition-colors"
                                     >
-                                        Quit
+                                        QUIT BATCH
                                     </button>
                                 </div>
                             </motion.div>
@@ -600,24 +747,10 @@ function App() {
                 </AnimatePresence>
             </div>
 
-            <SettingsDrawer />
-
-            {!showSplash && hasCompletedOnboarding && (
-                <div className="fixed bottom-4 right-4 z-[9998] flex max-w-[calc(100vw-2rem)] flex-wrap justify-end gap-2">
-                    <button
-                        onClick={replayOnboarding}
-                        className="px-3 py-1.5 text-xs font-mono bg-white/10 hover:bg-white/20 text-white/60 hover:text-white rounded border border-white/10 transition-colors"
-                    >
-                        ▶ Replay Onboarding
-                    </button>
-                    <button
-                        onClick={replaySplash}
-                        className="px-3 py-1.5 text-xs font-mono bg-white/10 hover:bg-white/20 text-white/60 hover:text-white rounded border border-white/10 transition-colors"
-                    >
-                        ▶ Replay Splash
-                    </button>
-                </div>
-            )}
+            <SettingsDrawer
+                onReplayOnboarding={replayOnboarding}
+                onReplaySplash={replaySplash}
+            />
 
             <AnimatePresence>
                 {showSplash && (
@@ -645,17 +778,17 @@ function App() {
             </Suspense>
 
             {initNotice && (
-                <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm">
-                    <div className="bg-[#111] border border-[#222] rounded-lg p-6 max-w-sm w-full mx-4 shadow-xl">
-                        <h3 className={`text-base font-bold mb-2 ${initNotice.type === 'warning' ? 'text-yellow-400' : 'text-blue-400'}`}>
+                <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 font-mono">
+                    <div className="bg-[#0e0e0e] border border-[#242424] rounded-lg p-5 max-w-sm w-full mx-4 shadow-xl">
+                        <h3 className={`text-xs font-bold tracking-wider uppercase mb-2 ${initNotice.type === 'warning' ? 'text-amber-400' : 'text-blue-400'}`}>
                             {initNotice.type === 'warning' ? 'Warning' : 'Output Folder Status'}
                         </h3>
                         <p className="text-xs text-neutral-400 mb-4 leading-relaxed">{initNotice.message}</p>
                         <button
                             onClick={() => setInitNotice(null)}
-                            className="w-full py-2 bg-blue-600 hover:bg-blue-500 rounded text-xs text-white transition-colors"
+                            className="w-full py-2 bg-blue-600 hover:bg-blue-500 rounded text-xs font-semibold text-white transition-colors"
                         >
-                            Dismiss
+                            DISMISS
                         </button>
                     </div>
                 </div>

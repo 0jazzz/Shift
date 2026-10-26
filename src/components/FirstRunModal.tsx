@@ -106,7 +106,7 @@ export default function FirstRunModal({ missingDeps, onDismiss }: FirstRunModalP
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 bg-black/10 backdrop-blur-xl z-50 flex items-center justify-center p-4 font-mono"
+                className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 font-mono"
             >
                 <motion.div
                     initial={{ scale: 0.95, opacity: 0 }}

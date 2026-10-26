@@ -4,7 +4,104 @@ import { invoke } from '@tauri-apps/api/core'
 import { ImageOff, Loader2, Maximize, X, ZoomIn } from 'lucide-react'
 
 export const isImage = (name: string) => /\.(png|jpe?g|gif|webp|bmp|ico|avif|svg|tiff?|heic|heif)$/i.test(name)
-const mimeTypes: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif', svg: 'image/svg+xml' }
+const mimeTypes: Record<string, string> = {
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    gif: 'image/gif',
+    webp: 'image/webp',
+    bmp: 'image/bmp',
+    ico: 'image/x-icon',
+    avif: 'image/avif',
+    svg: 'image/svg+xml',
+}
+
+// Persistent session cache for tiny 72x72 row thumbnails so scrolling never re-reads or re-decodes images
+const thumbnailCache = new Map<string, string>()
+const thumbnailInflight = new Map<string, Promise<string>>()
+
+async function generateThumbnail(path: string, browserFile?: File): Promise<string> {
+    const ext = path.split('.').pop()?.toLowerCase() || ''
+    const type = mimeTypes[ext]
+    if (!type) throw new Error('Unsupported preview format')
+
+    let blob: Blob
+    if (browserFile) {
+        if (browserFile.size > 32 * 1024 * 1024) throw new Error('Too large')
+        blob = browserFile
+    } else {
+        const bytes = await invoke<ArrayBuffer | number[]>('read_image_preview', { path })
+        blob = new Blob([bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes)], { type })
+    }
+
+    // For SVG or ICO, or if createImageBitmap fails, fall back to a small object URL
+    if (ext === 'svg' || ext === 'ico' || ext === 'gif') {
+        return URL.createObjectURL(blob)
+    }
+
+    try {
+        const bitmap = await createImageBitmap(blob)
+        const size = 72
+        const canvas = document.createElement('canvas')
+        canvas.width = size
+        canvas.height = size
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+            bitmap.close()
+            return URL.createObjectURL(blob)
+        }
+        // Center-crop square thumbnail
+        const scale = Math.max(size / bitmap.width, size / bitmap.height)
+        const w = bitmap.width * scale
+        const h = bitmap.height * scale
+        ctx.drawImage(bitmap, (size - w) / 2, (size - h) / 2, w, h)
+        bitmap.close()
+        return canvas.toDataURL('image/webp', 0.82)
+    } catch {
+        return URL.createObjectURL(blob)
+    }
+}
+
+export function useImageThumbnail(path: string, browserFile?: File, enabled = true) {
+    const [url, setUrl] = useState<string | undefined>(() => thumbnailCache.get(path))
+
+    useEffect(() => {
+        if (!enabled) return
+        const cached = thumbnailCache.get(path)
+        if (cached) {
+            setUrl(cached)
+            return
+        }
+
+        let cancelled = false
+        let request = thumbnailInflight.get(path)
+        if (!request) {
+            request = generateThumbnail(path, browserFile)
+                .then(result => {
+                    thumbnailCache.set(path, result)
+                    return result
+                })
+                .finally(() => {
+                    thumbnailInflight.delete(path)
+                })
+            thumbnailInflight.set(path, request)
+        }
+
+        void request
+            .then(result => {
+                if (!cancelled) setUrl(result)
+            })
+            .catch(() => {
+                if (!cancelled) setUrl(undefined)
+            })
+
+        return () => {
+            cancelled = true
+        }
+    }, [path, browserFile, enabled])
+
+    return url
+}
 
 export function useImageSource(path: string, browserFile?: File, enabled = true) {
     const [source, setSource] = useState<{ url?: string; error?: string }>({})

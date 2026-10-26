@@ -95,10 +95,14 @@ window.electron = {
         return await invoke("get_target_formats", { ext: args[0] });
       if (channel === "startConversion")
         return await invoke("start_conversion", { payload: args[0] });
+      if (channel === "cancelConversion")
+        return await invoke("cancel_conversion", { taskId: args[0] });
       if (channel === "downloadDependency")
         return await invoke("download_dependency", { depName: args[0] });
       if (channel === "deleteAllDependencies")
         return await invoke("delete_all_dependencies");
+      if (channel === "runSelfTest")
+        return await invoke("run_self_test");
       if (channel === "initializeOutputDirectories")
         return await invoke("initialize_output_directories");
       if (channel === "openDefaultFileManager")

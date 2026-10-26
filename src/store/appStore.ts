@@ -42,6 +42,7 @@ interface AppState {
     archive: ArchiveEntry[]
     uiScale: number
     gpuPreference: string | null
+    qualityPreset: 'high' | 'balanced' | 'compact'
     autoSaveArchive: boolean
     activeFloatingPanel: 'logs' | 'archive' | null
     autoSaveLogs: boolean
@@ -63,6 +64,7 @@ interface AppState {
     bringToFront: (panel: 'logs' | 'archive') => void
     setUiScale: (scale: number) => void
     setGpuPreference: (gpu: string | null) => void
+    setQualityPreset: (preset: 'high' | 'balanced' | 'compact') => void
     toggleAutoSaveArchive: () => void
     toggleAutoSaveLogs: () => void
     completeOnboarding: () => void
@@ -94,6 +96,7 @@ export const useAppStore = create<AppState>()(
             uiScale: 1.0,
 
             gpuPreference: null,
+            qualityPreset: 'balanced',
             autoSaveArchive: false,
             autoSaveLogs: false,
             hasCompletedOnboarding: false,
@@ -139,6 +142,7 @@ export const useAppStore = create<AppState>()(
             bringToFront: (panel) => set({ activeFloatingPanel: panel }),
             setUiScale: (scale) => set({ uiScale: scale }),
             setGpuPreference: (gpu) => set({ gpuPreference: gpu }),
+            setQualityPreset: (preset) => set({ qualityPreset: preset }),
             toggleAutoSaveArchive: () => set((state) => ({ autoSaveArchive: !state.autoSaveArchive })),
             toggleAutoSaveLogs: () => set((state) => ({ autoSaveLogs: !state.autoSaveLogs })),
             completeOnboarding: () => set({ hasCompletedOnboarding: true }),
@@ -158,6 +162,7 @@ export const useAppStore = create<AppState>()(
                 archive: state.archive,
                 uiScale: state.uiScale,
                 gpuPreference: state.gpuPreference,
+                qualityPreset: state.qualityPreset,
                 autoSaveArchive: state.autoSaveArchive,
                 autoSaveLogs: state.autoSaveLogs,
                 hasCompletedOnboarding: state.hasCompletedOnboarding

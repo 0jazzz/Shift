@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
-import { Upload, Folder, FileVideo, FileImage } from 'lucide-react'
+import { Upload, Folder, FileVideo, FileImage, Plus } from 'lucide-react'
 
 interface HeroDropZoneProps {
     onFileDrop?: (files: FileList) => void
@@ -61,6 +61,61 @@ export default function HeroDropZone({ onFileDrop, compact = false }: HeroDropZo
         }
     }, [onFileDrop])
 
+    if (compact) {
+        return (
+            <div
+                id="tour-dropzone"
+                onClick={handleClick}
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                className={`dropzone shrink-0 relative rounded-md border font-mono overflow-hidden cursor-pointer transition-colors duration-100 ${
+                    isDragging
+                        ? 'border-blue-500 bg-blue-500/10'
+                        : 'border-[#1f1f1f] hover:border-[#303030] bg-[#0a0a0a] hover:bg-[#0e0e0e]'
+                }`}
+            >
+                <input
+                    ref={inputRef}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    onClick={event => event.stopPropagation()}
+                    onChange={(event) => {
+                        if (event.target.files?.length) void onFileDrop?.(event.target.files)
+                        event.target.value = ''
+                    }}
+                />
+                <div className="h-11 px-3.5 flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 min-w-0">
+                        <div className={`w-7 h-7 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                            isDragging
+                                ? 'border-blue-500/50 bg-blue-500/15 text-blue-400'
+                                : 'border-[#242424] bg-[#121212] text-neutral-400'
+                        }`}>
+                            <Upload className="w-3.5 h-3.5" />
+                        </div>
+                        <span className="text-xs font-bold tracking-wider text-neutral-300 shrink-0">INPUT_HANDLER</span>
+                        <div className="h-3.5 w-px bg-[#222] shrink-0 hidden sm:block" />
+                        <span className="text-xs text-neutral-400 truncate hidden sm:inline">
+                            {isDragging ? '>> RELEASE TO ADD FILES <<' : 'Drop more files or click to browse'}
+                        </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#141414] border border-[#262626] text-[11px] text-neutral-300 font-medium">
+                            <Plus className="w-3 h-3 text-blue-400" />
+                            <span>ADD FILES</span>
+                        </span>
+                        <span className="bg-[#141414] border border-[#1f1f1f] px-1.5 py-0.5 rounded text-[10px] text-neutral-500 hidden md:inline">
+                            DROP
+                        </span>
+                    </div>
+                </div>
+            </div>
+        )
+    }
+
     return (
         <motion.div
             id="tour-dropzone"
@@ -68,7 +123,7 @@ export default function HeroDropZone({ onFileDrop, compact = false }: HeroDropZo
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
-            className={`dropzone ${compact ? 'dropzone-compact' : ''} relative rounded border font-mono overflow-hidden cursor-pointer transition-colors duration-100
+            className={`dropzone relative rounded border font-mono overflow-hidden cursor-pointer transition-colors duration-100
         ${isDragging
                     ? 'border-blue-500 bg-blue-500/5'
                     : 'border-[#1a1a1a] hover:border-[#2a2a2a] bg-[#0a0a0a]'}`}
