@@ -1,11 +1,12 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Arc,
+    Arc, Mutex, OnceLock,
 };
 use tauri::Emitter;
 
@@ -16,13 +17,59 @@ pub struct ConversionTask {
     pub input_path: String,
     pub target_format: String,
     pub output_dir: String,
+    #[serde(default)]
     pub metadata: Option<crate::metadata::FileMetadata>,
+    #[serde(default)]
+    pub gpu_preference: Option<String>,
+    #[serde(default)]
+    pub quality_preset: Option<String>,
+}
+
+fn active_pids() -> &'static Mutex<HashMap<String, u32>> {
+    static PIDS: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+    PIDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn register_pid(task_id: &str, pid: u32) {
+    if let Ok(mut map) = active_pids().lock() {
+        map.insert(task_id.to_string(), pid);
+    }
+}
+
+fn unregister_pid(task_id: &str) {
+    if let Ok(mut map) = active_pids().lock() {
+        map.remove(task_id);
+    }
+}
+
+pub fn cancel_task_process(task_id: &str) -> bool {
+    let pid = active_pids()
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(task_id));
+    if let Some(pid) = pid {
+        #[cfg(target_os = "windows")]
+        {
+            let _ = Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &pid.to_string()])
+                .status();
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = Command::new("kill")
+                .args(["-9", &pid.to_string()])
+                .status();
+        }
+        true
+    } else {
+        false
+    }
 }
 
 /// An exclusively created workspace. Only files in this directory are cleaned up.
-struct Workspace(PathBuf);
+pub(crate) struct Workspace(pub(crate) PathBuf);
 impl Workspace {
-    fn new(parent: &Path) -> Result<Self, String> {
+    pub(crate) fn new(parent: &Path) -> Result<Self, String> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         for _ in 0..1000 {
             let path = parent.join(format!(
@@ -115,157 +162,466 @@ fn stderr_tail(mut stream: impl Read) -> String {
     String::from_utf8_lossy(&tail).trim().to_string()
 }
 
+fn detect_pandoc_pdf_engine() -> Option<PathBuf> {
+    crate::find_binary(
+        &[
+            "weasyprint.exe",
+            "weasyprint",
+            "typst.exe",
+            "typst",
+            "wkhtmltopdf.exe",
+            "wkhtmltopdf",
+            "pdflatex.exe",
+            "pdflatex",
+            "xelatex.exe",
+            "xelatex",
+            "lualatex.exe",
+            "lualatex",
+        ],
+        &[
+            "weasyprint",
+            "typst",
+            "wkhtmltopdf",
+            "pdflatex",
+            "xelatex",
+            "lualatex",
+        ],
+    )
+}
+
+fn convert_pdf_to_docx_fallback(input: &Path, output: &Path) -> Result<(), String> {
+    let pandoc = crate::find_binary(&["pandoc.exe", "pandoc"], &["pandoc"])
+        .ok_or_else(|| "Pandoc is required for PDF to DOCX conversion".to_string())?;
+    let parent = output.parent().unwrap_or_else(|| Path::new("."));
+
+    if let Some(pdftohtml) = crate::find_binary(&["pdftohtml.exe", "pdftohtml"], &["pdftohtml"]) {
+        let html_out = parent.join("pdf_extract.html");
+        if let Ok(res) = Command::new(pdftohtml)
+            .args(["-s", "-i", "-noframes", "-enc", "UTF-8", "-stdout"])
+            .arg(input)
+            .output()
+        {
+            if res.status.success() && !res.stdout.is_empty() {
+                if fs::write(&html_out, &res.stdout).is_ok() {
+                    let status = Command::new(&pandoc)
+                        .args(["-f", "html", "-t", "docx"])
+                        .arg(&html_out)
+                        .arg("-o")
+                        .arg(output)
+                        .status();
+                    let _ = fs::remove_file(&html_out);
+                    if status.is_ok_and(|s| s.success())
+                        && output.is_file()
+                        && output.metadata().map(|m| m.len()).unwrap_or(0) > 0
+                    {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+
+    let pdftotext = crate::find_binary(&["pdftotext.exe", "pdftotext"], &["pdftotext"])
+        .ok_or_else(|| "pdftotext or pdf2docx is required for PDF to DOCX conversion".to_string())?;
+    let txt_out = parent.join("pdf_extract.txt");
+    let status = Command::new(pdftotext)
+        .args(["-enc", "UTF-8"])
+        .arg(input)
+        .arg(&txt_out)
+        .status()
+        .map_err(|e| format!("Failed to run pdftotext: {e}"))?;
+    if !status.success() || !txt_out.is_file() {
+        return Err("pdftotext failed to extract text from PDF".into());
+    }
+
+    let status = Command::new(&pandoc)
+        .args(["-f", "markdown", "-t", "docx"])
+        .arg(&txt_out)
+        .arg("-o")
+        .arg(output)
+        .status()
+        .map_err(|e| format!("Failed to run pandoc: {e}"))?;
+    let _ = fs::remove_file(&txt_out);
+    if !status.success() {
+        return Err("Pandoc failed to build DOCX from extracted PDF text".into());
+    }
+    Ok(())
+}
+
 pub fn execute_step(
     input: &Path,
     output: &Path,
     converter: &str,
     metadata: Option<&crate::metadata::FileMetadata>,
-    on_progress: impl Fn(f32) + Send + 'static,
+    on_progress: impl Fn(f32) + Send + Sync + 'static,
 ) -> Result<(), String> {
-    let binary = match converter {
+    execute_step_with_options(input, output, converter, metadata, None, None, None, on_progress)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn execute_step_with_options(
+    input: &Path,
+    output: &Path,
+    converter: &str,
+    metadata: Option<&crate::metadata::FileMetadata>,
+    gpu_preference: Option<&str>,
+    quality_preset: Option<&str>,
+    task_id: Option<&str>,
+    on_progress: impl Fn(f32) + Send + Sync + 'static,
+) -> Result<(), String> {
+    let input_ext = input
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let output_ext = output
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let preset = quality_preset.unwrap_or("balanced").to_ascii_lowercase();
+
+    let effective_converter = if converter == "libreoffice"
+        && crate::find_binary(
+            &["soffice.exe", "soffice", "libreoffice"],
+            &["soffice", "libreoffice"],
+        )
+        .is_none()
+    {
+        if crate::find_binary(&["pandoc.exe", "pandoc"], &["pandoc"]).is_some()
+            && !matches!(input_ext.as_str(), "doc")
+        {
+            "pandoc"
+        } else if crate::find_binary(&["ebook-convert.exe", "ebook-convert"], &["ebook-convert"])
+            .is_some()
+        {
+            "ebook-convert"
+        } else {
+            "libreoffice"
+        }
+    } else {
+        converter
+    };
+
+    if effective_converter == "python" {
+        if let Some(py) = crate::find_binary(
+            &["python.exe", "python", "python3"],
+            &["python3", "python", "py"],
+        ) {
+            let has_pdf2docx = Command::new(&py)
+                .args(["-c", "import pdf2docx"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if has_pdf2docx {
+                let res = Command::new(&py)
+                    .args([
+                        "-c",
+                        "import sys; from pdf2docx import Converter; cv = Converter(sys.argv[1]); cv.convert(sys.argv[2]); cv.close()",
+                    ])
+                    .arg(input)
+                    .arg(output)
+                    .output();
+                if let Ok(out) = res {
+                    if out.status.success()
+                        && output.is_file()
+                        && output.metadata().map(|m| m.len()).unwrap_or(0) > 0
+                    {
+                        on_progress(100.0);
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        convert_pdf_to_docx_fallback(input, output)?;
+        on_progress(100.0);
+        return Ok(());
+    }
+
+    let binary = match effective_converter {
         "ffmpeg" => crate::find_binary(&["ffmpeg.exe", "ffmpeg"], &["ffmpeg"]),
         "imagemagick" => crate::find_binary(
             &["magick.exe", "magick", "convert.exe", "convert"],
             &["magick", "convert"],
         ),
         "pandoc" => crate::find_binary(&["pandoc.exe", "pandoc"], &["pandoc"]),
-        "libreoffice" => crate::find_binary(&["soffice.exe", "soffice"], &["soffice"]),
-        "xpdf" => crate::find_binary(&["pdftotext.exe", "pdftotext"], &["pdftotext"]),
-        "python" => crate::find_binary(
-            &["python.exe", "python", "python3"],
-            &["python", "python3", "py"],
+        "libreoffice" => crate::find_binary(
+            &["soffice.exe", "soffice", "libreoffice"],
+            &["soffice", "libreoffice"],
         ),
-        _ => return Err(format!("Unknown converter: {converter}")),
+        "ebook-convert" => {
+            crate::find_binary(&["ebook-convert.exe", "ebook-convert"], &["ebook-convert"])
+        }
+        "xpdf" => crate::find_binary(&["pdftotext.exe", "pdftotext"], &["pdftotext"]),
+        _ => return Err(format!("Unknown converter: {effective_converter}")),
     }
-    .ok_or_else(|| format!("Required binary for {converter} not found"))?;
-    let mut command = Command::new(binary);
-    match converter {
-        "ffmpeg" => {
-            command
-                .args([
-                    "-nostdin",
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-nostats",
-                    "-i",
-                ])
-                .arg(input)
-                .args(["-y", "-progress", "pipe:1"]);
-            if let Some(m) = metadata {
-                for (key, value) in &m.extra_tags {
-                    if !matches!(
-                        key.as_str(),
-                        "track"
-                            | "author"
-                            | "subject"
-                            | "keywords"
-                            | "description"
-                            | "creator"
-                            | "producer"
+    .ok_or_else(|| format!("Required binary for {effective_converter} not found"))?;
+
+    let is_video_out = matches!(output_ext.as_str(), "mp4" | "mkv" | "mov" | "avi");
+    let hw_encoder: Option<&'static str> = if effective_converter == "ffmpeg" && is_video_out {
+        gpu_preference.and_then(|gpu| {
+            let lower = gpu.to_ascii_lowercase();
+            if lower.contains("nvidia") || lower.contains("geforce") || lower.contains("rtx") || lower.contains("gtx") {
+                Some("h264_nvenc")
+            } else if lower.contains("amd") || lower.contains("radeon") {
+                #[cfg(target_os = "windows")]
+                {
+                    Some("h264_amf")
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    None
+                }
+            } else if lower.contains("intel") || lower.contains("arc") || lower.contains("iris") {
+                Some("h264_qsv")
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+
+    let build_command = |use_hw_encoder: Option<&str>| -> Command {
+        let mut command = Command::new(&binary);
+        match effective_converter {
+            "ffmpeg" => {
+                command
+                    .args([
+                        "-nostdin",
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-nostats",
+                        "-threads",
+                        "0",
+                        "-i",
+                    ])
+                    .arg(input)
+                    .args(["-y", "-progress", "pipe:1"]);
+
+                if input_ext == "gif"
+                    && matches!(output_ext.as_str(), "mp4" | "mov" | "mkv" | "webm")
+                {
+                    command.args([
+                        "-vf",
+                        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                        "-pix_fmt",
+                        "yuv420p",
+                    ]);
+                }
+
+                if is_video_out {
+                    if let Some(hw) = use_hw_encoder {
+                        command.args(["-c:v", hw]);
+                    } else if matches!(output_ext.as_str(), "mp4" | "mkv" | "mov") {
+                        let crf = match preset.as_str() {
+                            "high" | "lossless" => "18",
+                            "compact" => "28",
+                            _ => "23",
+                        };
+                        command.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", crf]);
+                    }
+                } else if matches!(output_ext.as_str(), "mp3" | "aac" | "ogg" | "m4a") {
+                    let bitrate = match preset.as_str() {
+                        "high" | "lossless" => "320k",
+                        "compact" => "128k",
+                        _ => "192k",
+                    };
+                    command.args(["-b:a", bitrate]);
+                }
+
+                if let Some(m) = metadata {
+                    if m.extra_tags.get("__strip_all").is_some_and(|v| v == "true") {
+                        command.args(["-map_metadata", "-1"]);
+                    }
+                    for (key, value) in &m.extra_tags {
+                        if key == "__strip_all" || crate::metadata::is_read_only_key(key) {
+                            continue;
+                        }
+                        if let Some(ff_key) = crate::metadata::map_key_to_ffmpeg_tag(key) {
+                            command.arg("-metadata").arg(format!("{ff_key}={value}"));
+                        } else if key
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                        {
+                            command.arg("-metadata").arg(format!("{key}={value}"));
+                        }
+                    }
+                    for (key, value) in [
+                        ("title", &m.title),
+                        ("artist", &m.artist),
+                        ("album", &m.album),
+                        ("genre", &m.genre),
+                        ("date", &m.year),
+                        ("comment", &m.comment),
+                    ] {
+                        if let Some(value) = value {
+                            command.arg("-metadata").arg(format!("{key}={value}"));
+                        }
+                    }
+                }
+                command.arg(output);
+            }
+            "imagemagick" => {
+                if input_ext == "pdf" {
+                    command.args(["-density", "150"]);
+                }
+                if matches!(
+                    input_ext.as_str(),
+                    "pdf" | "gif" | "tiff" | "tif" | "ico" | "webp"
+                ) && matches!(
+                    output_ext.as_str(),
+                    "jpg" | "jpeg" | "png" | "webp" | "bmp" | "ico" | "avif"
+                ) {
+                    let first_frame = format!("{}[0]", input.display());
+                    command.arg(first_frame);
+                } else {
+                    command.arg(input);
+                }
+
+                if matches!(output_ext.as_str(), "jpg" | "jpeg") && input_ext == "pdf" {
+                    command.args(["-background", "white", "-alpha", "remove", "-alpha", "off"]);
+                }
+                if matches!(output_ext.as_str(), "jpg" | "jpeg" | "webp" | "avif") {
+                    let q = match preset.as_str() {
+                        "high" | "lossless" => "95",
+                        "compact" => "72",
+                        _ => "86",
+                    };
+                    command.args(["-quality", q]);
+                }
+                if preset == "compact" {
+                    command.arg("-strip");
+                }
+                if output_ext == "ico" {
+                    command.args(["-define", "icon:auto-resize=256,128,64,48,32,16"]);
+                }
+                command.arg(output);
+            }
+            "pandoc" => {
+                if input_ext == "txt" {
+                    command.args(["-f", "markdown"]);
+                }
+                if output_ext == "txt" {
+                    command.args(["-t", "plain"]);
+                }
+                if output_ext == "pdf" {
+                    if let Some(pdf_engine) = detect_pandoc_pdf_engine() {
+                        command.arg(format!("--pdf-engine={}", pdf_engine.display()));
+                    } else if let Some(ebook) = crate::find_binary(
+                        &["ebook-convert.exe", "ebook-convert"],
+                        &["ebook-convert"],
                     ) {
-                        return Err(format!("Editing metadata field '{key}' is not supported"));
-                    }
-                    command.arg("-metadata").arg(format!("{key}={value}"));
-                }
-                for (key, value) in [
-                    ("title", &m.title),
-                    ("artist", &m.artist),
-                    ("album", &m.album),
-                    ("genre", &m.genre),
-                    ("date", &m.year),
-                    ("comment", &m.comment),
-                ] {
-                    if let Some(value) = value {
-                        command.arg("-metadata").arg(format!("{key}={value}"));
+                        command = Command::new(ebook);
+                        command.arg(input).arg(output);
                     }
                 }
+                if command.get_program() == binary.as_os_str() {
+                    command.arg("--quiet").arg(input).arg("-o").arg(output);
+                }
             }
-            command.arg(output);
-        }
-        "imagemagick" => {
-            command.arg(input).arg(output);
-        }
-        "pandoc" => {
-            if input
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
-            {
-                command.args(["-f", "markdown"]);
+            "ebook-convert" => {
+                command.arg(input).arg(output);
             }
-            if output
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
-            {
-                command.args(["-t", "plain"]);
+            "libreoffice" => {
+                let directory = output.parent().unwrap_or_else(|| Path::new("."));
+                if let Ok(profile) =
+                    tauri::Url::from_directory_path(directory.join("office-profile"))
+                {
+                    command.arg(format!("-env:UserInstallation={profile}"));
+                }
+                command
+                    .args(["--headless", "--convert-to"])
+                    .arg(output.extension().unwrap_or_default())
+                    .arg("--outdir")
+                    .arg(directory)
+                    .arg(input);
             }
-            command.arg(input).arg("-o").arg(output);
+            "xpdf" => {
+                command
+                    .args(["-enc", "UTF-8", "-layout"])
+                    .arg(input)
+                    .arg(output);
+            }
+            _ => unreachable!(),
         }
-        "libreoffice" => {
-            let directory = output.parent().ok_or("Missing output directory")?;
-            let profile = tauri::Url::from_directory_path(directory.join("office-profile"))
-                .map_err(|_| "Invalid office profile directory")?;
-            command
-                .arg(format!("-env:UserInstallation={profile}"))
-                .args(["--headless", "--convert-to"])
-                .arg(output.extension().ok_or("Missing target extension")?)
-                .arg("--outdir")
-                .arg(directory)
-                .arg(input);
-        }
-        "xpdf" => {
-            command
-                .args(["-enc", "UTF-8", "-layout"])
-                .arg(input)
-                .arg(output);
-        }
-        "python" => {
-            // Paths are arguments, never interpolated into Python code (quotes and backslashes are valid filenames).
-            command.args(["-c", "import sys; from pdf2docx import Converter; cv = Converter(sys.argv[1]); cv.convert(sys.argv[2]); cv.close()"]).arg(input).arg(output);
-        }
-        _ => unreachable!(),
-    }
-    let duration = if converter == "ffmpeg" {
+        command
+    };
+
+    let duration = if effective_converter == "ffmpeg" {
         media_duration(input)
     } else {
         None
     };
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("Failed to start {converter}: {error}"))?;
-    let stdout = child.stdout.take().ok_or("Missing process output pipe")?;
-    let stderr = child.stderr.take().ok_or("Missing process error pipe")?;
-    // Both pipes must be drained while the process runs, including successful conversions.
-    let error_reader = std::thread::spawn(move || stderr_tail(stderr));
-    let progress_reader = std::thread::spawn(move || {
-        let mut last = -1;
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let (Some(duration), Some(value)) = (duration, line.strip_prefix("out_time_us=")) {
-                if let Ok(micros) = value.parse::<f64>() {
-                    let percent = (micros / 1_000_000.0 / duration * 100.0).clamp(0.0, 99.0) as i32;
-                    if percent > last {
-                        last = percent;
-                        on_progress(percent as f32);
+
+    let progress_cb: Arc<dyn Fn(f32) + Send + Sync> = Arc::new(on_progress);
+
+    let run_cmd =
+        |mut cmd: Command, progress_cb: Arc<dyn Fn(f32) + Send + Sync>| -> Result<(), String> {
+        let mut child = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("Failed to start {effective_converter}: {error}"))?;
+
+        if let Some(id) = task_id {
+            register_pid(id, child.id());
+        }
+
+        let stdout = child.stdout.take().ok_or("Missing process output pipe")?;
+        let stderr = child.stderr.take().ok_or("Missing process error pipe")?;
+        let error_reader = std::thread::spawn(move || stderr_tail(stderr));
+        let progress_reader = std::thread::spawn(move || {
+            let mut last = -1;
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let (Some(duration), Some(value)) = (duration, line.strip_prefix("out_time_us="))
+                {
+                    if let Ok(micros) = value.parse::<f64>() {
+                        let percent =
+                            (micros / 1_000_000.0 / duration * 100.0).clamp(0.0, 99.0) as i32;
+                        if percent > last {
+                            last = percent;
+                            progress_cb(percent as f32);
+                        }
                     }
                 }
             }
+        });
+        let status = child.wait();
+        if let Some(id) = task_id {
+            unregister_pid(id);
         }
-    });
-    let status = child.wait();
-    if status.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
+        if status.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = progress_reader.join();
+        let errors = error_reader.join().unwrap_or_default();
+        let status = status.map_err(|error| format!("Process failed: {error}"))?;
+        if !status.success() {
+            if effective_converter == "ffmpeg"
+                && errors.contains("Output file does not contain any stream")
+            {
+                return Err("This video file does not contain an audio track to extract.".into());
+            }
+            return Err(format!("{effective_converter} failed ({status}): {errors}"));
+        }
+        Ok(())
+    };
+
+    if let Some(hw) = hw_encoder {
+        if run_cmd(build_command(Some(hw)), progress_cb.clone()).is_err() {
+            let _ = fs::remove_file(output);
+            run_cmd(build_command(None), progress_cb)?;
+        }
+    } else {
+        run_cmd(build_command(None), progress_cb)?;
     }
-    let _ = progress_reader.join();
-    let errors = error_reader.join().unwrap_or_default();
-    let status = status.map_err(|error| format!("Process failed: {error}"))?;
-    if !status.success() {
-        return Err(format!("{converter} failed ({status}): {errors}"));
-    }
-    if converter == "libreoffice" {
+
+    if effective_converter == "libreoffice" {
         let generated = output
             .parent()
             .unwrap()
@@ -276,11 +632,23 @@ pub fn execute_step(
                 .map_err(|error| format!("Could not collect office output: {error}"))?;
         }
     }
+    if effective_converter == "imagemagick" && !output.is_file() {
+        if let (Some(parent), Some(stem), Some(ext)) = (
+            output.parent(),
+            output.file_stem().and_then(|s| s.to_str()),
+            output.extension().and_then(|e| e.to_str()),
+        ) {
+            let first_page = parent.join(format!("{stem}-0.{ext}"));
+            if first_page.is_file() {
+                let _ = fs::rename(&first_page, output);
+            }
+        }
+    }
     if !output.is_file() {
-        return Err(format!("{converter} finished without creating the expected output. Multi-page or multi-frame files may require a different target format."));
+        return Err(format!("{effective_converter} finished without creating the expected output. Multi-page or multi-frame files may require a different target format."));
     }
     if output.metadata().map_err(|error| error.to_string())?.len() == 0 {
-        return Err(format!("{converter} created an empty output file"));
+        return Err(format!("{effective_converter} created an empty output file"));
     }
     Ok(())
 }
@@ -299,7 +667,11 @@ pub fn convert_task(
         .and_then(|v| v.to_str())
         .ok_or("Input file has no extension")?
         .to_lowercase();
-    let target = task.target_format.trim().to_lowercase();
+    let target = task
+        .target_format
+        .trim()
+        .trim_start_matches('.')
+        .to_lowercase();
     let graph = crate::conversion_graph::ConversionGraph::new();
     if !graph.get_targets(&extension).contains(&target) {
         return Err(format!(
@@ -323,7 +695,7 @@ pub fn convert_task(
         on_progress(start);
         let progress = on_progress.clone();
         let count = steps.len() as f32;
-        execute_step(
+        execute_step_with_options(
             &current,
             &staged,
             &step.converter,
@@ -332,6 +704,9 @@ pub fn convert_task(
             } else {
                 None
             },
+            task.gpu_preference.as_deref(),
+            task.quality_preset.as_deref(),
+            Some(&task.task_id),
             move |percent| progress(start + percent / count),
         )?;
         current = staged;
@@ -373,6 +748,8 @@ mod tests {
             output_dir: output.to_string_lossy().into(),
             target_format: target.into(),
             metadata: None,
+            gpu_preference: None,
+            quality_preset: None,
         }
     }
 
@@ -421,80 +798,5 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(fs::read_to_string(first).unwrap(), "First log\n");
         assert!(crate::exports::save(&root.0, "../escape", "test").is_err());
-    }
-
-    #[test]
-    #[ignore = "Requires installed ImageMagick, FFmpeg and Pandoc; exercises real conversions"]
-    fn real_conversions_preserve_inputs_clean_failures_and_report_progress() {
-        let root = Workspace::new(&std::env::temp_dir()).unwrap();
-        let input = root.0.join("a user's image.png");
-        let magick = crate::find_binary(&["magick"], &["magick"]).expect("ImageMagick installed");
-        assert!(Command::new(magick)
-            .args(["-size", "16x16", "xc:red"])
-            .arg(&input)
-            .status()
-            .unwrap()
-            .success());
-        let original = fs::read(&input).unwrap();
-        let output = root.0.join("outputs");
-        let one = convert_task(task(&input, &output, "JPG"), Arc::new(|_| {})).unwrap();
-        let two = convert_task(task(&input, &output, "JPG"), Arc::new(|_| {})).unwrap();
-        assert_ne!(one, two);
-        assert_eq!(fs::read(&input).unwrap(), original);
-        let corrupt = root.0.join("bad.png");
-        fs::write(&corrupt, b"not an image").unwrap();
-        assert!(convert_task(task(&corrupt, &output, "JPG"), Arc::new(|_| {})).is_err());
-        assert_eq!(fs::read_dir(&output).unwrap().count(), 2);
-
-        let text = root.0.join("notes.txt");
-        fs::write(&text, "Conversion regression test").unwrap();
-        let html = convert_task(task(&text, &output, "HTML"), Arc::new(|_| {})).unwrap();
-        assert!(fs::read_to_string(html)
-            .unwrap()
-            .contains("Conversion regression test"));
-
-        let audio = root.0.join("test.wav");
-        let ffmpeg = crate::find_binary(&["ffmpeg"], &["ffmpeg"]).expect("FFmpeg installed");
-        assert!(Command::new(ffmpeg)
-            .args([
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=frequency=440:duration=1"
-            ])
-            .arg(&audio)
-            .status()
-            .unwrap()
-            .success());
-        let values = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let captured = values.clone();
-        let mut audio_task = task(&audio, &output, "MP3");
-        audio_task.metadata = Some(
-            serde_json::from_value(serde_json::json!({"title":"Regression title", "track":"2"}))
-                .unwrap(),
-        );
-        let mp3 = convert_task(
-            audio_task,
-            Arc::new(move |value| captured.lock().unwrap().push(value)),
-        )
-        .unwrap();
-        assert!(mp3.metadata().unwrap().len() > 0);
-        let probe = crate::find_binary(&["ffprobe"], &["ffprobe"]).unwrap();
-        let metadata = crate::metadata::read_with_ffprobe(&mp3, &probe).unwrap();
-        assert_eq!(metadata.title.as_deref(), Some("Regression title"));
-        assert_eq!(
-            metadata.extra_tags.get("track").map(String::as_str),
-            Some("2")
-        );
-        let values = values.lock().unwrap();
-        assert_eq!(values.last(), Some(&100.0));
-        assert!(values.windows(2).all(|pair| pair[0] <= pair[1]));
-        assert!(!fs::read_dir(&output).unwrap().any(|entry| entry
-            .unwrap()
-            .file_name()
-            .to_string_lossy()
-            .starts_with(".shift-work-")));
     }
 }

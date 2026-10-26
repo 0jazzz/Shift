@@ -1,7 +1,8 @@
 // DOWNLOADER MODULE
 //
-// This module will handle downloading and extracting conversion dependencies
-// (like ffmpeg, exiftool, pandoc, etc.) to the local `.bin` folder.
+// Handles downloading and extracting conversion dependencies
+// (ffmpeg/ffprobe, exiftool + lib, pandoc, xpdf tools, imagemagick, pdf2docx)
+// to the local `.bin` folder.
 
 use curl::easy::Easy;
 use std::fs;
@@ -10,58 +11,86 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 
-#[allow(dead_code)]
-struct DependencyConfig {
-    url: &'static str,
-    extract_type: &'static str,
+pub fn download_file(url: &str, destination: &Path) -> Result<(), String> {
+    download_file_with_progress(url, destination, |_, _, _| {})
 }
 
-pub fn download_file(url: &str, destination: &Path) -> Result<(), String> {
-    // 1. Log the download start
+pub fn download_file_with_progress(
+    url: &str,
+    destination: &Path,
+    on_progress: impl Fn(i32, u64, u64) + Send + Sync + 'static,
+) -> Result<(), String> {
     println!("Starting download for: {}", url);
-    // 2. Spawn curl or powershell to download the file to the destination path
     let mut file = File::create(destination)
         .map_err(|e| format!("Failed to create file at {:?}: {}", destination, e))?;
 
-    // 2. Initialize the curl handle
     let mut handle = Easy::new();
     handle.url(url).map_err(|e| e.to_string())?;
-
-    // Enable redirect following (crucial for GitHub Releases and SourceForge URLs)
     handle.follow_location(true).map_err(|e| e.to_string())?;
+    handle
+        .useragent("Shift-Converter/1.0")
+        .map_err(|e| e.to_string())?;
+    handle.progress(true).map_err(|e| e.to_string())?;
 
-    // Stream data from the URL directly into the file
+    let mut last_percent = -1;
+    handle
+        .progress_function(move |total_dl, now_dl, _, _| {
+            if total_dl > 0.0 {
+                let pct = ((now_dl / total_dl) * 100.0).clamp(0.0, 100.0).round() as i32;
+                if pct != last_percent {
+                    last_percent = pct;
+                    on_progress(pct, now_dl as u64, total_dl as u64);
+                }
+            }
+            true
+        })
+        .map_err(|e| e.to_string())?;
+
     handle
         .write_function(move |data| match file.write_all(data) {
             Ok(_) => Ok(data.len()),
             Err(e) => {
-                println!("Failed to write to file: {}", e);
+                eprintln!("Failed to write to file: {}", e);
                 Err(curl::easy::WriteError::Pause)
             }
         })
         .map_err(|e| e.to_string())?;
 
-    // Perform the download operation
     handle
         .perform()
         .map_err(|e| format!("Download failed: {}", e))?;
 
-    println!("Download completed successfully to: {:?}", destination);
+    let code = handle.response_code().unwrap_or(200);
+    if code >= 400 {
+        let _ = fs::remove_file(destination);
+        return Err(format!("Server returned HTTP {} for {}", code, url));
+    }
 
-    // 3. Return Ok(()) on success, or Err(error_message) on failure
+    println!("Download completed successfully to: {:?}", destination);
+    Ok(())
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let dest_path = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_recursive(&entry.path(), &dest_path)?;
+        } else {
+            fs::copy(entry.path(), dest_path)?;
+        }
+    }
     Ok(())
 }
 
 pub fn extract_dependency(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
-    // 1. Create target folder if it doesn't exist
-    match fs::create_dir_all(dest_dir) {
-        Ok(_) => println!("Directory created successfully."),
-        Err(e) => eprintln!("Failed to create directory: {}", e),
-    }
+    fs::create_dir_all(dest_dir).map_err(|e| format!("Failed to create directory: {}", e))?;
 
-    // 2. Spawn extraction command depending on target OS
     #[cfg(target_os = "windows")]
     let status = Command::new("powershell")
+        .arg("-NoProfile")
         .arg("-Command")
         .arg("Expand-Archive")
         .arg("-Path")
@@ -102,7 +131,6 @@ pub fn extract_dependency(zip_path: &Path, dest_dir: &Path) -> Result<(), String
         Ok(exit_status) => {
             if exit_status.success() {
                 println!("Successfully extracted {:?}", zip_path);
-                // The starting folder to search is dest_dir, and we want the file to land in dest_dir!
                 find_and_move_exe(dest_dir, dest_dir);
                 Ok(())
             } else {
@@ -119,78 +147,157 @@ pub fn extract_dependency(zip_path: &Path, dest_dir: &Path) -> Result<(), String
     }
 }
 
-// 3. Handle moving nested folders if needed (like FFmpeg's top-level archive directory)
-
 fn find_and_move_exe(current_dir: &Path, final_dir: &Path) {
-    for entry in fs::read_dir(current_dir).unwrap() {
-        let entry = entry.unwrap();
-        let path = entry.path();
+    let entries = match fs::read_dir(current_dir) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
 
-        let is_executable = {
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let filename = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
+
+        if path.is_dir() {
+            // Skip 32-bit xpdf binaries when 64-bit exists
+            if filename == "bin32" {
+                continue;
+            }
+            // ExifTool on Linux/macOS requires its Perl `lib/Image/ExifTool.pm` directory
+            // right next to the `exiftool` script inside `.bin/lib`.
+            if filename == "lib" && current_dir != final_dir && path.join("Image").is_dir() {
+                let target_lib = final_dir.join("lib");
+                let _ = copy_dir_recursive(&path, &target_lib);
+                continue;
+            }
+            // ExifTool on Windows requires `exiftool_files` next to `exiftool.exe`.
+            if filename == "exiftool_files" && current_dir != final_dir {
+                let target_files = final_dir.join("exiftool_files");
+                let _ = copy_dir_recursive(&path, &target_files);
+                continue;
+            }
+            find_and_move_exe(&path, final_dir);
+            continue;
+        }
+
+        let is_target_binary = {
             #[cfg(target_os = "windows")]
             {
-                path.extension() == Some(OsStr::new("exe"))
+                path.extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
             }
             #[cfg(not(target_os = "windows"))]
             {
-                let filename = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
                 path.is_file()
-                    && (filename == "ffmpeg"
-                        || filename == "exiftool"
-                        || filename == "pandoc"
-                        || filename == "pdftotext"
-                        || filename == "magick"
-                        || filename == "convert")
+                    && matches!(
+                        filename,
+                        "ffmpeg"
+                            | "ffprobe"
+                            | "exiftool"
+                            | "pandoc"
+                            | "pdftotext"
+                            | "pdftohtml"
+                            | "pdftoppm"
+                            | "pdfinfo"
+                            | "pdfimages"
+                            | "magick"
+                            | "convert"
+                    )
             }
         };
 
-        if is_executable {
-            let new_location = final_dir.join(path.file_name().unwrap());
-            let _ = fs::rename(&path, new_location);
-        }
-        if path.is_dir() {
-            find_and_move_exe(&path, final_dir);
+        if is_target_binary && current_dir != final_dir {
+            let dest_name = if filename.eq_ignore_ascii_case("exiftool(-k).exe") {
+                "exiftool.exe"
+            } else {
+                filename
+            };
+            let new_location = final_dir.join(dest_name);
+            let _ = fs::rename(&path, &new_location).or_else(|_| {
+                fs::copy(&path, &new_location).map(|_| ())
+            });
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(meta) = fs::metadata(&new_location) {
+                    let mut perms = meta.permissions();
+                    perms.set_mode(0o755);
+                    let _ = fs::set_permissions(&new_location, perms);
+                }
+            }
         }
     }
 }
 
 pub fn install_pip_package(package_name: &str) -> Result<(), String> {
-    let mut cmd = Command::new("python");
+    let python = crate::find_in_path(&["python3", "python", "py"])
+        .ok_or_else(|| "Python is not installed or not in PATH".to_string())?;
+
+    let mut cmd = Command::new(&python);
     cmd.arg("-m").arg("pip").arg("install").arg(package_name);
 
-    // Bypass PEP 668 restriction on modern Linux/macOS environments
     #[cfg(not(target_os = "windows"))]
     {
         cmd.arg("--break-system-packages");
     }
 
-    let status = cmd.status();
-
-    match status {
-        Ok(exit_status) => {
-            if exit_status.success() {
-                println!("Successfully installed {}", package_name);
-                Ok(())
-            } else {
-                let err_msg = format!("Python failed to install {}", package_name);
-                eprintln!("{}", err_msg);
-                Err(err_msg)
-            }
+    match cmd.status() {
+        Ok(exit_status) if exit_status.success() => {
+            println!("Successfully installed {}", package_name);
+            Ok(())
         }
-
-        Err(e) => {
-            let err_msg = format!("Failed to launch Python: {}", e);
-            eprintln!("{}", err_msg);
-            Err(err_msg)
-        }
+        Ok(status) => Err(format!(
+            "pip exited with {} while installing {}",
+            status, package_name
+        )),
+        Err(e) => Err(format!("Failed to launch Python ({:?}): {}", python, e)),
     }
 }
 
 pub fn handle_download_dependency(dep_name: String) -> Result<(), String> {
-    let name = dep_name.to_lowercase();
+    handle_download_dependency_with_progress(dep_name, |_, _, _| {})
+}
 
-    // 1. Determine download URL and type depending on `dep_name` and OS
-    let (url, _extract_type) = match name.as_str() {
+pub fn handle_download_dependency_with_progress(
+    dep_name: String,
+    on_progress: impl Fn(i32, u64, u64) + Send + Sync + 'static,
+) -> Result<(), String> {
+    let progress = std::sync::Arc::new(on_progress);
+    let name = dep_name.to_lowercase();
+    let bin_dir = crate::primary_bin_dir();
+    if !bin_dir.exists() {
+        fs::create_dir_all(&bin_dir).map_err(|e| e.to_string())?;
+    }
+
+    if name == "pdf2docx" {
+        progress(15, 0, 0);
+        let res = install_pip_package("pdf2docx");
+        if res.is_ok() {
+            progress(100, 0, 0);
+        }
+        return res;
+    }
+
+    // Special case on Linux: ImageMagick provides a standalone static AppImage binary (`magick`)
+    #[cfg(target_os = "linux")]
+    if name == "imagemagick" {
+        let magick_dest = bin_dir.join("magick");
+        let p = progress.clone();
+        download_file_with_progress(
+            "https://imagemagick.org/archive/binaries/magick",
+            &magick_dest,
+            move |pct, dl, total| p(pct, dl, total),
+        )?;
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(&magick_dest) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o755);
+            let _ = fs::set_permissions(&magick_dest, perms);
+        }
+        progress(100, 0, 0);
+        return Ok(());
+    }
+
+    let (url, file_ext) = match name.as_str() {
         "ffmpeg" => {
             #[cfg(target_os = "windows")]
             {
@@ -210,17 +317,26 @@ pub fn handle_download_dependency(dep_name: String) -> Result<(), String> {
         "exiftool" => {
             #[cfg(target_os = "windows")]
             {
-                ("https://sourceforge.net/projects/exiftool/files/exiftool-13.52_64.zip/download", "zip")
+                (
+                    "https://sourceforge.net/projects/exiftool/files/exiftool-13.52_64.zip/download",
+                    "zip",
+                )
             }
             #[cfg(not(target_os = "windows"))]
             {
-                ("https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.59.tar.gz/download", "tar.gz")
+                (
+                    "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.59.tar.gz/download",
+                    "tar.gz",
+                )
             }
         }
         "imagemagick" => {
             #[cfg(target_os = "windows")]
             {
-                ("https://imagemagick.org/archive/binaries/ImageMagick-7.1.1-29-portable-Q16-x64.zip", "zip")
+                (
+                    "https://imagemagick.org/archive/binaries/ImageMagick-7.1.1-29-portable-Q16-x64.zip",
+                    "zip",
+                )
             }
             #[cfg(not(target_os = "windows"))]
             {
@@ -230,11 +346,17 @@ pub fn handle_download_dependency(dep_name: String) -> Result<(), String> {
         "pandoc" => {
             #[cfg(target_os = "windows")]
             {
-                ("https://github.com/jgm/pandoc/releases/download/3.8.3/pandoc-3.8.3-windows-x86_64.zip", "zip")
+                (
+                    "https://github.com/jgm/pandoc/releases/download/3.8.3/pandoc-3.8.3-windows-x86_64.zip",
+                    "zip",
+                )
             }
             #[cfg(not(target_os = "windows"))]
             {
-                ("https://github.com/jgm/pandoc/releases/download/3.8.3/pandoc-3.8.3-linux-amd64.tar.gz", "tar.gz")
+                (
+                    "https://github.com/jgm/pandoc/releases/download/3.8.3/pandoc-3.8.3-linux-amd64.tar.gz",
+                    "tar.gz",
+                )
             }
         }
         "xpdf" => {
@@ -250,9 +372,6 @@ pub fn handle_download_dependency(dep_name: String) -> Result<(), String> {
                 )
             }
         }
-        "pdf2docx" => {
-            return install_pip_package("pdf2docx");
-        }
         _ => return Err(format!("Unknown dependency: {}", dep_name)),
     };
 
@@ -263,52 +382,16 @@ pub fn handle_download_dependency(dep_name: String) -> Result<(), String> {
         ));
     }
 
-    // 2. Create the target `.bin` directory if it does not exist
-    let bin_dir = std::env::current_dir().unwrap_or_default().join(".bin");
-    if !bin_dir.exists() {
-        fs::create_dir_all(&bin_dir).map_err(|e| e.to_string())?;
-    }
-
-    // 3. Download the file to a temporary location
-    let file_ext = if url.contains(".tar.xz") {
-        "tar.xz"
-    } else if url.contains(".tar.gz") || url.contains(".tgz") {
-        "tar.gz"
-    } else {
-        "zip"
-    };
-
     let temp_file = bin_dir.join(format!("temp_{}.{}", name, file_ext));
-    download_file(url, &temp_file)?;
-
-    // 4. Extract based on type
+    let p = progress.clone();
+    download_file_with_progress(url, &temp_file, move |pct, dl, total| p(pct, dl, total))?;
+    progress(99, 0, 0);
     let extract_result = extract_dependency(&temp_file, &bin_dir);
-
-    // 5. Clean up the downloaded temporary archive file
     let _ = fs::remove_file(&temp_file);
-
-    // Set execute permissions on Linux/macOS
-    #[cfg(not(target_os = "windows"))]
-    {
-        if name == "exiftool" {
-            let exiftool_path = bin_dir.join("exiftool");
-            if exiftool_path.exists() {
-                let _ = Command::new("chmod").arg("+x").arg(&exiftool_path).status();
-            }
-        }
-        if name == "ffmpeg" {
-            let ffmpeg_path = bin_dir.join("ffmpeg");
-            if ffmpeg_path.exists() {
-                let _ = Command::new("chmod").arg("+x").arg(&ffmpeg_path).status();
-            }
-        }
-        if name == "pandoc" {
-            let pandoc_path = bin_dir.join("pandoc");
-            if pandoc_path.exists() {
-                let _ = Command::new("chmod").arg("+x").arg(&pandoc_path).status();
-            }
-        }
+    if extract_result.is_ok() {
+        progress(100, 0, 0);
     }
 
     extract_result
 }
+

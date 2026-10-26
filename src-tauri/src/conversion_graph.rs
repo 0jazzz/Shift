@@ -131,6 +131,8 @@ impl ConversionGraph {
         // PDF to images (ImageMagick)
         self.add_edge("pdf", "png", "imagemagick");
         self.add_edge("pdf", "jpg", "imagemagick");
+        self.add_edge("pdf", "jpeg", "imagemagick");
+        self.add_edge("pdf", "webp", "imagemagick");
 
         // PDF to DOCX (Python - pdf2docx)
         self.add_edge("pdf", "docx", "python");
