@@ -287,6 +287,28 @@ button:focus-visible,
     outline-offset: 2px;
 }
 
+.floating-panel-position {
+    transform: translate3d(0, 0, 0);
+    will-change: transform;
+    backface-visibility: hidden;
+    isolation: isolate;
+}
+
+.floating-panel-surface {
+    transform: translateZ(0);
+    backface-visibility: hidden;
+}
+
+.floating-panel-position.is-dragging {
+    cursor: grabbing;
+}
+
+.floating-panel-dragging,
+.floating-panel-dragging * {
+    user-select: none !important;
+    cursor: grabbing !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
