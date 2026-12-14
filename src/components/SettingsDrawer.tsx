@@ -36,7 +36,7 @@ function Section({
     id?: string
 }) {
     return (
-        <div id={id} className="p-4 border-b border-[#1a1a1a] bg-[#0a0a0a]">
+        <div id={id} className="p-4 bg-[#0c0c0c]">
             <PortalTooltip text={tooltip} placement="right">
                 <div className="flex items-center gap-2 text-neutral-500 mb-4 w-max cursor-help">
                     <Icon className="w-3.5 h-3.5" />
@@ -340,10 +340,10 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
             data-settings-drawer
             data-open={isSettingsOpen}
             aria-label="Settings"
-            className="settings-drawer fixed inset-y-0 right-0 w-96 max-w-full bg-[#0a0a0a] border-l border-[#1f1f1f] z-50 flex flex-col font-mono text-xs overflow-hidden select-none"
+            className="settings-drawer fixed inset-y-0 right-0 w-96 max-w-full bg-[#0c0c0c] shadow-[-12px_0_32px_rgba(0,0,0,0.65)] z-50 flex flex-col font-mono text-xs overflow-hidden select-none"
         >
             {/* Header */}
-            <div className="h-10 shrink-0 bg-[#111] border-b border-[#1a1a1a] flex items-center px-4 justify-between">
+            <div className="h-10 shrink-0 bg-[#121212] flex items-center px-4 justify-between">
                 <div className="flex items-center gap-2 text-neutral-400">
                     <Settings className="w-3.5 h-3.5" />
                     <span className="font-bold tracking-wider">SETTINGS://CONFIG</span>
@@ -374,7 +374,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                         {/* Auto-Save Archive */}
                         <div
                             title="Automatically save conversion history to .txt file"
-                            className="flex items-center justify-between bg-[#111] border border-[#222] rounded p-3"
+                            className="flex items-center justify-between bg-[#141414] rounded p-3"
                         >
                             <div className="flex items-center gap-2.5">
                                 <Archive
@@ -386,16 +386,16 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                             </div>
                             <button
                                 onClick={toggleAutoSaveArchive}
-                                className={`w-9 h-5 rounded-full relative border ${
+                                className={`w-9 h-5 rounded-full relative ${
                                     autoSaveArchive
-                                        ? 'bg-[#2a2a2a] border-[#444]'
-                                        : 'bg-[#161616] border-[#262626]'
+                                        ? 'bg-[#333]'
+                                        : 'bg-[#1f1f1f]'
                                 }`}
                             >
                                 <span
-                                    className={`absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full transition-transform duration-150 ${
+                                    className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full transition-transform duration-150 ${
                                         autoSaveArchive
-                                            ? 'translate-x-4 bg-neutral-300'
+                                            ? 'translate-x-4 bg-neutral-200'
                                             : 'translate-x-0 bg-neutral-500'
                                     }`}
                                 />
@@ -405,7 +405,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                         {/* Auto-Save Logs */}
                         <div
                             title="Automatically save logs to .txt file when queue finishes"
-                            className="flex items-center justify-between bg-[#111] border border-[#222] rounded p-3"
+                            className="flex items-center justify-between bg-[#141414] rounded p-3"
                         >
                             <div className="flex items-center gap-2.5">
                                 <ScrollText
@@ -417,16 +417,16 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                             </div>
                             <button
                                 onClick={toggleAutoSaveLogs}
-                                className={`w-9 h-5 rounded-full relative border ${
+                                className={`w-9 h-5 rounded-full relative ${
                                     autoSaveLogs
-                                        ? 'bg-[#2a2a2a] border-[#444]'
-                                        : 'bg-[#161616] border-[#262626]'
+                                        ? 'bg-[#333]'
+                                        : 'bg-[#1f1f1f]'
                                 }`}
                             >
                                 <span
-                                    className={`absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full transition-transform duration-150 ${
+                                    className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full transition-transform duration-150 ${
                                         autoSaveLogs
-                                            ? 'translate-x-4 bg-neutral-300'
+                                            ? 'translate-x-4 bg-neutral-200'
                                             : 'translate-x-0 bg-neutral-500'
                                     }`}
                                 />
@@ -456,7 +456,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                                         <div
                                             onClick={() => void handleSelectOutputFolder(type)}
                                             title={value || `Default: ../Converted Files/${type}`}
-                                            className="flex-1 min-w-0 bg-[#111] border border-[#222] rounded px-3 py-2 text-xs truncate cursor-pointer hover:border-[#363636]"
+                                            className="flex-1 min-w-0 bg-[#141414] hover:bg-[#1a1a1a] rounded px-3 py-2 text-xs truncate cursor-pointer"
                                         >
                                             <span className={value ? 'text-neutral-300' : 'text-neutral-600'}>
                                                 {value || `Default: ../Converted Files/${type}`}
@@ -465,7 +465,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                                         <button
                                             onClick={() => void handleSelectOutputFolder(type)}
                                             title={`Change save folder for ${type} files`}
-                                            className="p-2 bg-[#111] border border-[#222] rounded hover:border-[#363636] hover:text-neutral-300 text-neutral-400 shrink-0"
+                                            className="p-2 bg-[#141414] hover:bg-[#1e1e1e] rounded hover:text-neutral-200 text-neutral-400 shrink-0"
                                         >
                                             <Folder className="w-3.5 h-3.5" />
                                         </button>
@@ -485,7 +485,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                 >
                     <div className="flex items-center justify-between mb-3">
                         <span className="text-neutral-500 text-[10px]">Adjust Zoom</span>
-                        <span className="text-neutral-300 bg-[#1a1a1a] border border-[#2a2a2a] px-2 py-0.5 rounded text-[10px]">
+                        <span className="text-neutral-300 bg-[#1a1a1a] px-2 py-0.5 rounded text-[10px]">
                             {localScale.toFixed(1)}x
                         </span>
                     </div>
@@ -520,7 +520,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                             value={gpuPreference || ''}
                             onChange={(e) => setGpuPreference(e.target.value)}
                             title="Select specific GPU for hardware encoding (NVENC/AMF/QSV/VAAPI)"
-                            className="w-full bg-[#111] border border-[#222] rounded px-3 py-2 text-neutral-300 focus:outline-none focus:border-[#3a3a3a] cursor-pointer appearance-none pr-8"
+                            className="w-full bg-[#141414] hover:bg-[#1a1a1a] rounded px-3 py-2 text-neutral-300 focus:outline-none cursor-pointer appearance-none pr-8"
                         >
                             {gpus.map((gpu, i) => (
                                 <option
@@ -560,13 +560,13 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                         {dependencies.map((dep) => (
                             <div
                                 key={dep.name}
-                                className="bg-[#111] border border-[#1a1a1a] rounded p-3 flex items-center gap-3"
+                                className="bg-[#141414] rounded p-3 flex items-center gap-3"
                             >
                                 <div
-                                    className={`w-6 h-6 rounded border flex items-center justify-center shrink-0 ${
+                                    className={`w-6 h-6 rounded flex items-center justify-center shrink-0 ${
                                         dep.found
-                                            ? 'border-[#2e2e2e] bg-[#181818]'
-                                            : 'border-red-500/40 bg-red-500/10'
+                                            ? 'bg-[#1e1e1e]'
+                                            : 'bg-red-500/15'
                                     }`}
                                 >
                                     {dep.found ? (
@@ -609,7 +609,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                 </Section>
 
                 {/* Re-download All */}
-                <div id="tour-dependency-manager" className="p-4 space-y-3 bg-[#0a0a0a]">
+                <div id="tour-dependency-manager" className="p-4 space-y-2.5 bg-[#0c0c0c]">
                     <PortalTooltip text="Global controls for all dependencies." placement="right" xOffset={-5}>
                         <div className="flex items-center gap-2 text-neutral-500 mb-1 w-max cursor-help">
                             <Download className="w-3.5 h-3.5" />
@@ -619,14 +619,14 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                     <button
                         onClick={handleRunSelfTest}
                         disabled={isTestingEngines}
-                        className="w-full bg-[#111] border border-[#222] rounded px-4 py-2.5 text-neutral-400 hover:text-neutral-300 hover:border-[#3a3a3a] flex items-center justify-center gap-2 text-xs disabled:opacity-50"
+                        className="w-full bg-[#141414] hover:bg-[#1c1c1c] rounded px-4 py-2.5 text-neutral-300 flex items-center justify-center gap-2 text-xs disabled:opacity-50"
                     >
                         <RefreshCw className={`w-4 h-4 ${isTestingEngines ? 'animate-spin' : ''}`} />
                         {isTestingEngines ? 'TESTING ALL ENGINES...' : 'VERIFY ALL ENGINES (SELF-TEST)'}
                     </button>
 
                     {selfTestSummary && (
-                        <div className="bg-[#111] border border-[#242424] rounded px-3 py-2 flex items-center justify-between text-[11px] text-neutral-300">
+                        <div className="bg-[#141414] rounded px-3 py-2 flex items-center justify-between text-[11px] text-neutral-300">
                             <span>
                                 {selfTestSummary.passed}/{selfTestSummary.total} conversions passed
                             </span>
@@ -642,7 +642,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                                 if (!dep.found) handleRedownload(dep.name.toLowerCase())
                             })
                         }}
-                        className="w-full bg-[#111] border border-[#222] rounded px-4 py-2.5 text-neutral-400 hover:text-neutral-300 hover:border-[#3a3a3a] flex items-center justify-center gap-2 text-xs"
+                        className="w-full bg-[#141414] hover:bg-[#1c1c1c] rounded px-4 py-2.5 text-neutral-300 flex items-center justify-center gap-2 text-xs"
                     >
                         <Download className="w-4 h-4" />
                         REINSTALL MISSING DEPENDENCIES
@@ -664,18 +664,18 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                                 }
                             }
                         }}
-                        className="w-full bg-red-500/10 border border-red-500/20 text-red-500 rounded px-4 py-2.5 hover:bg-red-500/20 hover:border-red-500/40 flex items-center justify-center gap-2 text-xs"
+                        className="w-full bg-red-500/10 text-red-400 rounded px-4 py-2.5 hover:bg-red-500/20 flex items-center justify-center gap-2 text-xs"
                     >
                         <AlertTriangle className="w-4 h-4" />
                         DELETE ALL DEPENDENCIES
                     </button>
 
                     {(onReplayOnboarding || onReplaySplash) && (
-                        <div className="pt-2 border-t border-[#1a1a1a] flex items-center gap-2">
+                        <div className="pt-2 flex items-center gap-2">
                             {onReplayOnboarding && (
                                 <button
                                     onClick={onReplayOnboarding}
-                                    className="flex-1 bg-[#111] border border-[#222] rounded px-3 py-2 text-neutral-500 hover:text-neutral-300 hover:border-[#333] flex items-center justify-center gap-1.5 text-[11px]"
+                                    className="flex-1 bg-[#141414] hover:bg-[#1c1c1c] rounded px-3 py-2 text-neutral-400 hover:text-neutral-200 flex items-center justify-center gap-1.5 text-[11px]"
                                 >
                                     <Play className="w-3 h-3" />
                                     <span>Replay Tour</span>
@@ -684,7 +684,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                             {onReplaySplash && (
                                 <button
                                     onClick={onReplaySplash}
-                                    className="flex-1 bg-[#111] border border-[#222] rounded px-3 py-2 text-neutral-500 hover:text-neutral-300 hover:border-[#333] flex items-center justify-center gap-1.5 text-[11px]"
+                                    className="flex-1 bg-[#141414] hover:bg-[#1c1c1c] rounded px-3 py-2 text-neutral-400 hover:text-neutral-200 flex items-center justify-center gap-1.5 text-[11px]"
                                 >
                                     <Play className="w-3 h-3" />
                                     <span>Replay Splash</span>
@@ -696,7 +696,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
             </div>
 
             {/* Footer */}
-            <div className="p-3 border-t border-[#1a1a1a] bg-[#080808]">
+            <div className="p-3 bg-[#0a0a0a]">
                 <p className="text-neutral-500 text-center">Shift v1.0.0</p>
             </div>
         </aside>

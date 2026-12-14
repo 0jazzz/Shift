@@ -45,24 +45,24 @@ function getFileVisuals(name: string, image: boolean) {
     if (image) {
         return {
             Icon: FileImage,
-            boxClass: 'border-[#282828] bg-[#141414] text-neutral-300 hover:border-[#404040] hover:bg-[#1a1a1a]',
+            boxClass: 'bg-[#1a1a1a] text-neutral-300 hover:bg-[#222]',
         }
     }
     if (/\.(mp4|mkv|avi|mov|webm|wmv|flv|m4v)$/i.test(name)) {
         return {
             Icon: FileVideo,
-            boxClass: 'border-[#282828] bg-[#141414] text-neutral-300',
+            boxClass: 'bg-[#1a1a1a] text-neutral-300',
         }
     }
     if (/\.(mp3|wav|flac|aac|ogg|m4a|opus|wma)$/i.test(name)) {
         return {
             Icon: FileAudio,
-            boxClass: 'border-[#282828] bg-[#141414] text-neutral-300',
+            boxClass: 'bg-[#1a1a1a] text-neutral-300',
         }
     }
     return {
         Icon: FileText,
-        boxClass: 'border-[#282828] bg-[#141414] text-neutral-300',
+        boxClass: 'bg-[#1a1a1a] text-neutral-300',
     }
 }
 
@@ -102,11 +102,11 @@ function TaskCard({
 
     const statusBadgeClass =
         status === 'done'
-            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+            ? 'bg-emerald-500/15 text-emerald-400'
             : status === 'error'
-                ? 'border-red-500/40 bg-red-500/10 text-red-400'
+                ? 'bg-red-500/15 text-red-400'
                 : status === 'converting'
-                    ? 'border-blue-500/40 bg-blue-500/10 text-blue-400'
+                    ? 'bg-blue-500/15 text-blue-400'
                     : boxClass
 
     return (
@@ -131,9 +131,9 @@ function TaskCard({
                             onClick={() => setPreviewOpen(true)}
                             aria-label={`Preview ${name}`}
                             title="Click to preview image"
-                            className={`relative w-9 h-9 rounded border flex items-center justify-center shrink-0 overflow-hidden transition-colors ${
+                            className={`relative w-9 h-9 rounded flex items-center justify-center shrink-0 overflow-hidden transition-none ${
                                 thumbUrl
-                                    ? 'border-[#2c2c2c] hover:border-neutral-400 bg-[#141414]'
+                                    ? 'bg-[#1a1a1a] hover:brightness-110'
                                     : statusBadgeClass
                             }`}
                         >
@@ -168,7 +168,7 @@ function TaskCard({
                             )}
                         </button>
                     ) : (
-                        <div className={`w-9 h-9 rounded border flex items-center justify-center shrink-0 ${statusBadgeClass}`}>
+                        <div className={`w-9 h-9 rounded flex items-center justify-center shrink-0 ${statusBadgeClass}`}>
                             {status === 'converting' ? (
                                 <Loader2 className="w-4 h-4 animate-spin" />
                             ) : status === 'done' ? (
