@@ -14,6 +14,7 @@ pub mod engine;
 mod exports;
 pub mod metadata;
 mod preview;
+mod tools;
 pub mod selftest;
 
 #[derive(Serialize, Clone, Debug)]
@@ -822,6 +823,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            tools::run_tool,
             preview::read_image_preview,
             check_dependencies,
             get_missing_dependencies,

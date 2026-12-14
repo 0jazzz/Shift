@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useShallow } from 'zustand/react/shallow'
 import { Loader2, Play, Square, Trash2, Layers } from 'lucide-react'
+import FileTools, { BatchActions } from './components/FileTools'
 import Header from './components/Header'
 import HeroDropZone from './components/HeroDropZone'
 import SettingsDrawer from './components/SettingsDrawer'
@@ -100,7 +101,6 @@ function App() {
         setOutputPath,
         qualityPreset,
         setQualityPreset,
-        isSettingsOpen,
     } = useAppStore(useShallow(state => ({
         tasks: state.tasks,
         addTasks: state.addTasks,
@@ -117,7 +117,6 @@ function App() {
         setOutputPath: state.setOutputPath,
         qualityPreset: state.qualityPreset,
         setQualityPreset: state.setQualityPreset,
-        isSettingsOpen: state.isSettingsOpen,
     })))
 
     const [missingDeps, setMissingDeps] = useState<string[]>([])
@@ -314,6 +313,10 @@ function App() {
         const setupDropListener = async () => {
             unlisten = await getCurrentWindow().onDragDropEvent(event => {
                 if (event.payload.type !== 'drop') return
+                if (document.querySelector('dialog.file-tools[open]')) {
+                    window.dispatchEvent(new CustomEvent('shift-tools-drop', {detail:event.payload.paths}))
+                    return
+                }
                 const mockFiles = event.payload.paths.map(path => ({
                     name: path.split('/').pop()?.split('\\').pop() || path,
                     path,
@@ -540,6 +543,7 @@ function App() {
 
             <div className={`app-workspace ${tasks.length ? 'has-queue' : ''}`}>
                 <HeroDropZone onFileDrop={handleFileDrop} compact={tasks.length > 0} />
+                <FileTools />
 
                 {tasks.length > 0 && (
                     <section
@@ -551,7 +555,7 @@ function App() {
                                 <div className="flex items-center gap-2">
                                     <Layers className="w-3.5 h-3.5 text-blue-400" />
                                     <span className="font-bold tracking-wider text-neutral-200 text-xs text-nowrap">
-                                        CONVERSION_QUEUE
+                                        Conversion queue
                                     </span>
                                     <span className="bg-[#1a1a1a] border border-[#262626] px-2 py-0.5 rounded text-[10px] text-neutral-400 tabular-nums text-nowrap">
                                         {tasks.length} {tasks.length === 1 ? 'FILE' : 'FILES'}
@@ -632,6 +636,7 @@ function App() {
                             </div>
                         </div>
 
+                        {tasks.length>1 && <BatchActions paths={tasks.map(t=>t.file.path)} />}
                         <TaskList
                             tasks={tasks}
                             onRemove={handleRemoveTask}
@@ -641,7 +646,7 @@ function App() {
                     </section>
                 )}
 
-                {tasks.length > 0 && (
+                {(isConverting || isPaused || tasks.some(t => t.availableFormats?.length)) && (
                     <div className="conversion-footer flex items-center gap-2 h-11 shrink-0 relative z-10 font-mono">
                         <button
                             type="button"
@@ -679,9 +684,9 @@ function App() {
                                     <Play className="w-3.5 h-3.5 fill-current" />
                                     <span>
                                         {queueStats.configured === 0
-                                            ? 'SELECT TARGET FORMAT TO START'
+                                            ? 'Choose an output format to convert'
                                             : tasks.length > 1
-                                                ? `CONVERT ALL (${queueStats.configured} ${queueStats.configured === 1 ? 'FILE' : 'FILES'})`
+                                                ? `CONVERT ${queueStats.configured} ${queueStats.configured === 1 ? 'FILE' : 'FILES'}`
                                                 : `CONVERT TO ${tasks.find(t => t.availableFormats?.includes(t.targetFormat))?.targetFormat || ''}`}
                                     </span>
                                 </div>
@@ -753,27 +758,6 @@ function App() {
                 onReplayOnboarding={replayOnboarding}
                 onReplaySplash={replaySplash}
             />
-
-            {!showSplash && !isSettingsOpen && (
-                <div className="fixed top-12 right-5 z-[9998] flex items-center gap-2 pointer-events-auto select-none">
-                    <button
-                        type="button"
-                        onClick={replayOnboarding}
-                        className="px-2.5 py-1 text-[11px] font-mono bg-[#141414]/90 hover:bg-[#202020] text-neutral-400 hover:text-white rounded border border-[#2a2a2a] shadow-lg transition-colors flex items-center gap-1.5"
-                        title="Replay Onboarding Tour"
-                    >
-                        <span>▶ Replay Onboarding</span>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={replaySplash}
-                        className="px-2.5 py-1 text-[11px] font-mono bg-[#141414]/90 hover:bg-[#202020] text-neutral-400 hover:text-white rounded border border-[#2a2a2a] shadow-lg transition-colors flex items-center gap-1.5"
-                        title="Replay Splash Screen"
-                    >
-                        <span>▶ Replay Splash</span>
-                    </button>
-                </div>
-            )}
 
             <AnimatePresence>
                 {showSplash && (

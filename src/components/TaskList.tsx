@@ -9,7 +9,7 @@ interface TaskListProps {
     onEditMetadata: (id: string) => void
 }
 
-const ROW_STRIDE = 62
+const ROW_STRIDE = 100
 const OVERSCAN = 8
 const VIRTUALIZE_THRESHOLD = 30
 

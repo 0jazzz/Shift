@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
-import { Upload, Folder, FileVideo, FileImage, Plus } from 'lucide-react'
+import { Upload } from 'lucide-react'
 
 interface HeroDropZoneProps {
     onFileDrop?: (files: FileList) => void
@@ -95,22 +95,14 @@ export default function HeroDropZone({ onFileDrop, compact = false }: HeroDropZo
                         }`}>
                             <Upload className="w-3.5 h-3.5" />
                         </div>
-                        <span className="text-xs font-bold tracking-wider text-neutral-300 shrink-0">INPUT_HANDLER</span>
+                        <span className="text-xs font-bold tracking-wider text-neutral-300 shrink-0">Add files</span>
                         <div className="h-3.5 w-px bg-[#222] shrink-0 hidden sm:block" />
                         <span className="text-xs text-neutral-400 truncate hidden sm:inline">
-                            {isDragging ? '>> RELEASE TO ADD FILES <<' : 'Drop more files or click to browse'}
+                            {isDragging ? 'Release to add files' : 'Drop more files or click to browse'}
                         </span>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#141414] border border-[#262626] text-[11px] text-neutral-300 font-medium">
-                            <Plus className="w-3 h-3 text-blue-400" />
-                            <span>ADD FILES</span>
-                        </span>
-                        <span className="bg-[#141414] border border-[#1f1f1f] px-1.5 py-0.5 rounded text-[10px] text-neutral-500 hidden md:inline">
-                            DROP
-                        </span>
-                    </div>
+
                 </div>
             </div>
         )
@@ -139,50 +131,11 @@ export default function HeroDropZone({ onFileDrop, compact = false }: HeroDropZo
                     event.target.value = ''
                 }}
             />
-            {/* Header Bar */}
-            <div className="h-8 bg-[#111] border-b border-[#1a1a1a] flex items-center px-3 gap-2">
-                <Upload className={`w-3.5 h-3.5 ${isDragging ? 'text-blue-400' : 'text-neutral-600'}`} />
-                <span className="text-xs text-neutral-500">INPUT_HANDLER</span>
-                <div className="ml-auto flex items-center gap-2 text-[10px] text-neutral-600">
-                    <span className="bg-[#1a1a1a] px-1.5 py-0.5 rounded">DROP</span>
-                    <span className="bg-[#1a1a1a] px-1.5 py-0.5 rounded">CLICK</span>
-                </div>
-            </div>
-
-            {/* Main Content */}
-            <div className="dropzone-content p-8 flex flex-col items-center justify-center">
-                <div className="dropzone-icons flex items-center gap-6 mb-4">
-                    <motion.div
-                        animate={{ scale: isDragging ? 1.1 : 1, y: isDragging ? -5 : 0 }}
-                        className="w-12 h-12 rounded-lg border border-[#222] bg-[#111] flex items-center justify-center"
-                    >
-                        <FileVideo className="w-6 h-6 text-blue-400/60" />
-                    </motion.div>
-                    <motion.div
-                        animate={{ scale: isDragging ? 1.15 : 1, y: isDragging ? -8 : 0 }}
-                        transition={{ delay: 0.05 }}
-                        className="w-14 h-14 rounded-lg border border-[#222] bg-[#111] flex items-center justify-center"
-                    >
-                        <Folder className={`w-7 h-7 ${isDragging ? 'text-blue-400' : 'text-neutral-500'}`} />
-                    </motion.div>
-                    <motion.div
-                        animate={{ scale: isDragging ? 1.1 : 1, y: isDragging ? -5 : 0 }}
-                        transition={{ delay: 0.1 }}
-                        className="w-12 h-12 rounded-lg border border-[#222] bg-[#111] flex items-center justify-center"
-                    >
-                        <FileImage className="w-6 h-6 text-purple-400/60" />
-                    </motion.div>
-                </div>
-
-                <div className="text-center">
-                    <div className="text-sm text-neutral-300 mb-1">
-                        {isDragging ? '>> RELEASE TO IMPORT <<' : 'DROP FILES OR CLICK TO BROWSE'}
-                    </div>
-                    <div className="dropzone-formats text-xs text-neutral-500">
-                        SUPPORTED: VIDEO | AUDIO | IMAGE | DOCUMENT | 50+ FORMATS
-                    </div>
-                </div>
-            </div>
+            <button type="button" className="w-full flex flex-col items-center justify-center py-16 gap-2 font-sans bg-[#111] hover:bg-[#141414]">
+                <Upload size={25} strokeWidth={1.5} className="mb-2 text-blue-300"/>
+                <span className="text-base tracking-tight font-medium">{isDragging ? 'Release to import' : 'Drop files here or browse'}</span>
+                <span className="text-xs text-neutral-400">Choose a file to see what you can do with it</span>
+            </button>
 
             {/* Animated Border */}
             {isDragging && (

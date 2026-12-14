@@ -177,6 +177,18 @@ window.electron = {
   showItemInFolder: () => {},
 } as any;
 
+// WebKit can carry a keyboard focus ring into a dialog opened by a click.
+// Track input before the handler moves focus, including in React portals.
+window.addEventListener("pointerdown", () => {
+  document.documentElement.setAttribute("data-pointer-focus", "");
+}, true);
+window.addEventListener("keydown", (event) => {
+  if (["Tab", "Enter", " ", "Escape", "Home", "End"].includes(event.key) ||
+      event.key.startsWith("Arrow")) {
+    document.documentElement.removeAttribute("data-pointer-focus");
+  }
+}, true);
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <AppErrorBoundary><App /></AppErrorBoundary>

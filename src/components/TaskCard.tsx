@@ -1,3 +1,4 @@
+import { FileActions } from './FileTools'
 import { memo, useCallback, useState } from 'react'
 import {
     FileVideo,
@@ -121,7 +122,7 @@ function TaskCard({
                             : 'bg-[#0d0d0d] hover:bg-[#111111] border-[#1c1c1c] hover:border-[#2a2a2a]'
             }`}
         >
-            <div className="flex items-center justify-between gap-3 px-3 py-2 min-h-[54px]">
+            <div className="flex items-center justify-between gap-3 px-3 py-2 h-[54px]">
                 {/* Left: Thumbnail / Icon + Filename & Status */}
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                     {image ? (
@@ -215,11 +216,11 @@ function TaskCard({
                                     CONVERTING {Math.round(progress)}%
                                 </span>
                             ) : availableFormats?.length === 0 ? (
-                                <span className="text-amber-400/90">No supported conversions</span>
+                                <span className="text-neutral-400">{ext}</span>
                             ) : isConfigured ? (
                                 <span className="text-blue-400/90">READY</span>
                             ) : (
-                                <span className="text-neutral-500">SELECT TARGET</span>
+                                <span className="text-neutral-500">Choose a format or action</span>
                             )}
                         </div>
                     </div>
@@ -227,7 +228,7 @@ function TaskCard({
 
                 {/* Right: Conversion Format Pipeline & Actions */}
                 <div className="flex items-center gap-2 shrink-0">
-                    {/* Source -> Target Format Pill */}
+                    {availableFormats?.length !== 0 && (
                     <div className="flex items-center gap-1.5 bg-[#080808] border border-[#1a1a1a] rounded-md p-1">
                         <span className="h-7 min-w-[44px] px-2 rounded bg-[#131313] border border-[#222] text-[10px] font-semibold text-neutral-400 flex items-center justify-center tracking-wider">
                             {ext}
@@ -237,11 +238,13 @@ function TaskCard({
                             value={availableFormats === undefined ? 'Loading…' : targetFormat}
                             options={formats}
                             onChange={handleSelectFormat}
+                            placeholderText="Convert to"
                             label={`Output format for ${name}`}
                             disabled={!formats.length || status === 'converting' || status === 'done'}
                         />
                     </div>
 
+                    )}
                     {/* Row Actions */}
                     <div className="flex items-center gap-1 pl-1">
                         {image && (
@@ -295,8 +298,9 @@ function TaskCard({
                 </div>
             </div>
 
+            <FileActions path={filePath} />
             {status === 'converting' && (
-                <div className="h-0.5 bg-neutral-900 overflow-hidden">
+                <div className="absolute bottom-0 inset-x-0 h-0.5 bg-neutral-900 overflow-hidden">
                     <div
                         className="h-full bg-blue-500 origin-left transition-transform duration-100"
                         style={{ transform: `scaleX(${Math.max(0, Math.min(progress, 100)) / 100})` }}

@@ -32,7 +32,7 @@ export default function Header() {
             {/* Left: Logo & Status */}
             <div className="flex items-center gap-6 flex-1 min-w-0">
                 <div className="flex items-center gap-2.5 flex-shrink-0">
-                    <div className="w-6 h-6 rounded border border-[#222] bg-gradient-to-br from-blue-500/20 to-purple-500/20 flex items-center justify-center">
+                    <div className="w-6 h-6 rounded border border-[#222] bg-[#161616] flex items-center justify-center">
                         <Monitor className="w-3 h-3 text-blue-400" />
                     </div>
                     <span className="font-medium text-neutral-300 tracking-wider">SHIFT</span>
@@ -42,22 +42,22 @@ export default function Header() {
                 <div className="h-4 w-px bg-[#222] flex-shrink-0" />
 
                 {/* System Status */}
-                <div className="flex items-center gap-4 text-neutral-500 overflow-hidden">
-                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                <div className="flex items-center gap-2 text-neutral-500 overflow-hidden">
+                    <div className="flex items-center gap-1.5 px-2 py-1 border border-transparent flex-shrink-0">
                         <Activity className={`w-3 h-3 ${activeCount > 0 ? 'text-green-500 animate-pulse' : 'text-neutral-600'}`} />
                         <span className="truncate">{activeCount > 0 ? `ACTIVE:${activeCount}` : 'IDLE'}</span>
                     </div>
-                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                    <div className="flex items-center gap-1.5 px-2 py-1 border border-transparent flex-shrink-0">
                         <Cpu className="w-3 h-3" />
                         <span className="truncate">QUEUE:{taskCount}</span>
                     </div>
                     <button
                         id="tour-logs-button"
                         onClick={toggleLogs}
-                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-mono transition-none cursor-pointer flex-shrink-0 ${
+                        className={`flex items-center gap-1.5 px-2 py-1 border rounded text-xs font-mono transition-none cursor-pointer flex-shrink-0 ${
                             isLogsOpen
-                                ? 'bg-[#1a1a1a] text-white border border-[#2a2a2a]'
-                                : 'text-neutral-400 hover:text-white hover:bg-[#161616]'
+                                ? 'bg-[#1a1a1a] text-white border-[#2a2a2a]'
+                                : 'border-transparent text-neutral-400 hover:text-white hover:bg-[#161616]'
                         }`}
                     >
                         <Terminal className="w-3 h-3" />
@@ -66,10 +66,10 @@ export default function Header() {
                     <button
                         id="tour-archive-button"
                         onClick={toggleArchive}
-                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-mono transition-none cursor-pointer flex-shrink-0 ${
+                        className={`flex items-center gap-1.5 px-2 py-1 border rounded text-xs font-mono transition-none cursor-pointer flex-shrink-0 ${
                             isArchiveOpen
-                                ? 'bg-[#1a1a1a] text-white border border-[#2a2a2a]'
-                                : 'text-neutral-400 hover:text-white hover:bg-[#161616]'
+                                ? 'bg-[#1a1a1a] text-white border-[#2a2a2a]'
+                                : 'border-transparent text-neutral-400 hover:text-white hover:bg-[#161616]'
                         }`}
                     >
                         <Clock className="w-3 h-3" />

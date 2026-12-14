@@ -188,8 +188,8 @@ export default function SmartDropdown({
                         : selectedMeta
                             ? selectedMeta.triggerActive
                             : open
-                                ? 'bg-blue-500/15 border-blue-400 text-blue-300'
-                                : 'bg-blue-500/10 hover:bg-blue-500/20 border-blue-500/40 hover:border-blue-400/60 text-blue-400 shadow-[0_0_12px_rgba(59,130,246,0.12)]'
+                                ? 'bg-[#192333] border-[#3b506c] text-blue-300'
+                                : 'bg-[#121a26] hover:bg-[#192333] border-[#29394f] hover:border-[#3b506c] text-blue-400'
                 }`}
             >
                 <span className={`truncate ${selectedMeta ? 'font-semibold tracking-wider text-neutral-300' : 'font-semibold tracking-wide text-blue-400'}`}>

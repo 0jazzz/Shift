@@ -129,14 +129,14 @@ export const useAppStore = create<AppState>()(
                 const newState = !state.isLogsOpen
                 return {
                     isLogsOpen: newState,
-                    activeFloatingPanel: newState ? 'logs' : state.activeFloatingPanel
+                    activeFloatingPanel: newState ? 'logs' : state.isArchiveOpen ? 'archive' : null
                 }
             }),
             toggleArchive: () => set((state) => {
                 const newState = !state.isArchiveOpen
                 return {
                     isArchiveOpen: newState,
-                    activeFloatingPanel: newState ? 'archive' : state.activeFloatingPanel
+                    activeFloatingPanel: newState ? 'archive' : state.isLogsOpen ? 'logs' : null
                 }
             }),
             bringToFront: (panel) => set({ activeFloatingPanel: panel }),
