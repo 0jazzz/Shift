@@ -99,7 +99,7 @@ const AdvancedInput = memo(function AdvancedInput({
                     <button
                         type="button"
                         onClick={() => onFieldChange(field, original)}
-                        className="text-[10px] font-mono text-blue-400 hover:text-blue-300 bg-blue-500/10 border border-blue-500/30 px-1.5 py-0.5 rounded transition-colors"
+                        className="text-[10px] font-mono text-blue-400 hover:text-blue-300 bg-blue-500/15 px-1.5 py-0.5 rounded transition-none"
                     >
                         RESET
                     </button>
@@ -113,12 +113,12 @@ const AdvancedInput = memo(function AdvancedInput({
                         placeholder={placeholder || original || 'Empty'}
                         rows={3}
                         readOnly={readOnly}
-                        className={`w-full bg-[#0d0d0d] border rounded-md px-3 py-2 text-xs text-neutral-100 focus:outline-none transition-colors resize-none custom-scrollbar ${
+                        className={`w-full rounded-md px-3 py-2 text-xs text-neutral-100 focus:outline-none transition-none resize-none custom-scrollbar ${
                             readOnly
-                                ? 'border-[#1c1c1c] text-neutral-400 cursor-default'
+                                ? 'bg-[#121212] text-neutral-400 cursor-default'
                                 : isModified
-                                    ? 'border-blue-500/50 focus:border-blue-400 bg-blue-500/5'
-                                    : 'border-[#242424] focus:border-[#3a3a3a] focus:bg-[#121212]'
+                                    ? 'bg-blue-500/10 ring-1 ring-blue-500/40'
+                                    : 'bg-[#151515] focus:bg-[#1c1c1c]'
                         }`}
                     />
                 ) : (
@@ -128,12 +128,12 @@ const AdvancedInput = memo(function AdvancedInput({
                         onChange={e => onFieldChange(field, e.target.value)}
                         placeholder={placeholder || original || 'Empty'}
                         readOnly={readOnly}
-                        className={`w-full bg-[#0d0d0d] border rounded-md px-3 py-2 text-xs text-neutral-100 focus:outline-none transition-colors ${
+                        className={`w-full rounded-md px-3 py-2 text-xs text-neutral-100 focus:outline-none transition-none ${
                             readOnly
-                                ? 'border-[#1c1c1c] text-neutral-400 cursor-default'
+                                ? 'bg-[#121212] text-neutral-400 cursor-default'
                                 : isModified
-                                    ? 'border-blue-500/50 focus:border-blue-400 bg-blue-500/5'
-                                    : 'border-[#242424] focus:border-[#3a3a3a] focus:bg-[#121212]'
+                                    ? 'bg-blue-500/10 ring-1 ring-blue-500/40'
+                                    : 'bg-[#151515] focus:bg-[#1c1c1c]'
                         }`}
                     />
                 )}
@@ -395,16 +395,16 @@ export default function MetadataModal() {
                 role="dialog"
                 aria-modal="true"
                 aria-label={`Metadata Inspector for ${task.file.name}`}
-                className="bg-[#0a0a0a] border border-[#242424] rounded-lg w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+                className="bg-[#0c0c0c] rounded-lg w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
                 onClick={e => e.stopPropagation()}
             >
                 {/* Header */}
-                <div className="h-11 shrink-0 bg-[#111] border-b border-[#1f1f1f] px-4 flex items-center justify-between gap-3 font-mono">
+                <div className="h-11 shrink-0 bg-[#121212] px-4 flex items-center justify-between gap-3 font-mono">
                     <div className="flex items-center gap-2.5 min-w-0">
                         <span className="text-xs font-bold tracking-wider text-neutral-200 shrink-0">METADATA_INSPECTOR</span>
                         <span className="text-neutral-700">/</span>
                         <span className="text-xs text-neutral-400 truncate" title={task.file.name}>{task.file.name}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-[#1a1a1a] border border-[#282828] text-[10px] text-neutral-400 uppercase shrink-0">
+                        <span className="px-1.5 py-0.5 rounded bg-[#1c1c1c] text-[10px] text-neutral-400 uppercase shrink-0">
                             {fileCategory}
                         </span>
                     </div>
@@ -413,10 +413,10 @@ export default function MetadataModal() {
                             type="button"
                             onClick={handleStripAllMetadata}
                             title="Clear all editable metadata tags (Privacy Clean)"
-                            className={`px-2 py-1 rounded text-[10px] border transition-colors ${
+                            className={`px-2 py-1 rounded text-[10px] transition-none ${
                                 metadata.__strip_all === 'true'
-                                    ? 'bg-red-500/20 border-red-500/40 text-red-300'
-                                    : 'bg-[#181818] hover:bg-[#222] border-[#2c2c2c] text-neutral-300'
+                                    ? 'bg-red-500/20 text-red-300'
+                                    : 'bg-[#1c1c1c] hover:bg-[#262626] text-neutral-300'
                             }`}
                         >
                             {metadata.__strip_all === 'true' ? 'STRIP STAGED' : 'STRIP ALL'}
@@ -425,7 +425,7 @@ export default function MetadataModal() {
                             type="button"
                             onClick={handleClose}
                             aria-label="Close metadata editor"
-                            className="p-1.5 rounded hover:bg-[#1f1f1f] text-neutral-400 hover:text-neutral-200 transition-colors shrink-0"
+                            className="p-1.5 rounded hover:bg-[#1f1f1f] text-neutral-400 hover:text-neutral-200 transition-none shrink-0"
                         >
                             <X className="w-4 h-4" />
                         </button>
@@ -594,7 +594,7 @@ export default function MetadataModal() {
                             )}
 
                             {/* File Info (Read-Only) */}
-                            <div className="space-y-3 pt-4 border-t border-[#1c1c1c]">
+                            <div className="space-y-3 pt-2">
                                 <h3 className="text-[11px] font-mono font-bold text-neutral-400 uppercase tracking-wider">File Info (Read-Only)</h3>
                                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono text-xs">
                                     {[
@@ -605,7 +605,7 @@ export default function MetadataModal() {
                                         { label: 'FILE SIZE', val: metadata.fileSize || '—' },
                                         { label: 'MODIFIED', val: metadata.fileModified || '—' },
                                     ].map(item => (
-                                        <div key={item.label} className="bg-[#0f0f0f] border border-[#1c1c1c] rounded px-2.5 py-2 min-w-0">
+                                        <div key={item.label} className="bg-[#141414] rounded px-2.5 py-2 min-w-0">
                                             <div className="text-[9px] text-neutral-500 uppercase tracking-wider">{item.label}</div>
                                             <div className="text-[11px] text-neutral-300 truncate mt-0.5" title={item.val}>{item.val}</div>
                                         </div>
@@ -614,7 +614,7 @@ export default function MetadataModal() {
                             </div>
 
                             {/* All Tags Section */}
-                            <div className="space-y-3 pt-4 border-t border-[#1c1c1c]">
+                            <div className="space-y-3 pt-2">
                                 <div className="flex flex-col gap-2.5">
                                     <div className="flex items-center justify-between font-mono">
                                         <h3 className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider">
@@ -623,7 +623,7 @@ export default function MetadataModal() {
                                         <button
                                             type="button"
                                             onClick={handleAddTag}
-                                            className="text-[10px] font-semibold text-blue-300 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 px-2.5 py-1 rounded transition-colors"
+                                            className="text-[10px] font-semibold text-blue-300 bg-blue-500/15 hover:bg-blue-500/25 px-2.5 py-1 rounded transition-none"
                                         >
                                             + ADD TAG
                                         </button>
@@ -633,13 +633,13 @@ export default function MetadataModal() {
                                         value={tagSearch}
                                         onChange={(e) => setTagSearch(e.target.value)}
                                         placeholder="Filter tags, groups, or values..."
-                                        className="w-full bg-[#0d0d0d] border border-[#242424] rounded-md px-3 py-1.5 text-xs font-mono text-neutral-200 placeholder-neutral-600 focus:outline-none focus:border-[#3a3a3a]"
+                                        className="w-full bg-[#151515] focus:bg-[#1c1c1c] rounded-md px-3 py-1.5 text-xs font-mono text-neutral-200 placeholder-neutral-600 focus:outline-none"
                                     />
                                 </div>
 
                                 <div className="space-y-1.5 font-mono">
                                     {visibleTagEntries.length === 0 ? (
-                                        <div className="text-center py-4 text-neutral-600 text-xs border border-[#1c1c1c] rounded-md border-dashed">
+                                        <div className="text-center py-4 text-neutral-600 text-xs bg-[#121212] rounded-md">
                                             No matching metadata tags.
                                         </div>
                                     ) : (
@@ -648,7 +648,7 @@ export default function MetadataModal() {
                                                 return (
                                                     <div
                                                         key={entry.key}
-                                                        className="flex items-center gap-2 bg-[#0d0d0d] border border-[#181818] rounded px-2.5 py-1.5 text-[11px]"
+                                                        className="flex items-center gap-2 bg-[#131313] rounded px-2.5 py-1.5 text-[11px]"
                                                     >
                                                         <span className="w-20 shrink-0 text-[9px] uppercase tracking-wider text-neutral-600 truncate">
                                                             {entry.group}
@@ -673,20 +673,20 @@ export default function MetadataModal() {
                                                         type="text"
                                                         value={entry.key}
                                                         onChange={(e) => handleExtendedChange(entry.key, e.target.value, entry.value)}
-                                                        className="w-1/3 bg-[#0d0d0d] border border-[#242424] rounded px-2.5 py-1.5 text-[11px] text-neutral-200 focus:outline-none focus:border-[#3a3a3a]"
+                                                        className="w-1/3 bg-[#151515] focus:bg-[#1c1c1c] rounded px-2.5 py-1.5 text-[11px] text-neutral-200 focus:outline-none"
                                                         placeholder="KEY"
                                                     />
                                                     <input
                                                         type="text"
                                                         value={entry.value}
                                                         onChange={(e) => handleExtendedChange(entry.key, entry.key, e.target.value)}
-                                                        className="flex-1 bg-[#0d0d0d] border border-[#242424] rounded px-2.5 py-1.5 text-[11px] text-white focus:outline-none focus:border-[#3a3a3a]"
+                                                        className="flex-1 bg-[#151515] focus:bg-[#1c1c1c] rounded px-2.5 py-1.5 text-[11px] text-white focus:outline-none"
                                                         placeholder="Value"
                                                     />
                                                     <button
                                                         type="button"
                                                         onClick={() => handleDeleteTag(entry.key)}
-                                                        className="p-1.5 rounded text-neutral-500 hover:text-red-400 hover:bg-red-500/10 transition-colors shrink-0"
+                                                        className="p-1.5 rounded text-neutral-500 hover:text-red-400 hover:bg-red-500/10 transition-none shrink-0"
                                                         title="Remove Tag"
                                                     >
                                                         <X className="w-3.5 h-3.5" />
@@ -700,7 +700,7 @@ export default function MetadataModal() {
                                         <button
                                             type="button"
                                             onClick={() => setShowAllTags(true)}
-                                            className="w-full py-2 mt-1 rounded bg-[#121212] hover:bg-[#181818] border border-[#242424] text-neutral-400 hover:text-white text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                                            className="w-full py-2 mt-1 rounded bg-[#141414] hover:bg-[#1c1c1c] text-neutral-400 hover:text-white text-[11px] flex items-center justify-center gap-1.5 transition-none"
                                         >
                                             <ChevronDown className="w-3.5 h-3.5" />
                                             <span>Show all {allTagEntries.length} tags ({allTagEntries.length - INITIAL_TAG_LIMIT} more)</span>
@@ -713,12 +713,12 @@ export default function MetadataModal() {
                 </div>
 
                 {/* Footer Actions */}
-                <div className="px-5 py-3.5 bg-[#0d0d0d] border-t border-[#1f1f1f] flex items-center justify-between gap-3 font-mono">
+                <div className="px-5 py-3.5 bg-[#121212] flex items-center justify-between gap-3 font-mono">
                     <button
                         type="button"
                         onClick={handleSaveToOriginal}
                         disabled={isSaving || isLoading}
-                        className="flex-1 h-10 flex items-center justify-center gap-2 rounded-md border border-[#2a2a2a] hover:border-[#3a3a3a] bg-[#141414] hover:bg-[#1c1c1c] text-neutral-300 hover:text-white transition-colors text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="flex-1 h-10 flex items-center justify-center gap-2 rounded-md bg-[#1a1a1a] hover:bg-[#242424] text-neutral-300 hover:text-white transition-none text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                         {isSaving && saveMode === 'original' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
                         <span>SAVE TO ORIGINAL</span>
@@ -728,7 +728,7 @@ export default function MetadataModal() {
                         type="button"
                         onClick={handleApplyForConversion}
                         disabled={isSaving || isLoading}
-                        className="flex-[1.4] h-10 flex items-center justify-center gap-2 rounded-md bg-blue-600 hover:bg-blue-500 text-white border border-blue-400/30 transition-colors text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="flex-[1.4] h-10 flex items-center justify-center gap-2 rounded-md bg-blue-600 hover:bg-blue-500 text-white transition-none text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                         <Disc className="w-3.5 h-3.5" />
                         <span>APPLY & STAGE FOR CONVERT</span>
