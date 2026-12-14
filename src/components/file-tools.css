@@ -17,7 +17,7 @@
     height:38px;
     padding:0 12px 6px;
 }
-.batch-actions {padding:4px 10px;border-bottom:1px solid #222;flex:none}
+.batch-actions {padding:4px 10px;flex:none}
 .file-actions > button,.batch-actions button {
     display:flex;
     align-items:center;
@@ -37,8 +37,9 @@
     max-height:90vh;
     padding:24px;
     background:#121212;
-    border:1px solid #333;
+    border:none;
     border-radius:12px;
+    box-shadow:0 20px 56px #000b;
     color-scheme:dark;
     color:#ddd;
     font:13px/1.5 system-ui,sans-serif;
@@ -53,13 +54,13 @@
 .file-tools button:hover {background:#242424}
 .file-tools input {display:block;width:100%;user-select:text}
 .file-tools header button {padding:6px;border-radius:6px}
-.tool-picker {width:100%;padding:20px 14px;border:1px dashed #414141;background:#171717;border-radius:8px;margin:24px 0 8px}
+.tool-picker {width:100%;padding:20px 14px;background:#1a1a1a;border-radius:8px;margin:24px 0 8px}
 .tool-picker img {width:54px;height:54px;object-fit:contain}
 .tool-picker span {flex:1;text-align:left;overflow-wrap:anywhere}
 .tool-picker small {color:#9ec5ff}
 .file-tools p {font-size:12px;color:#aaa}
 .file-tools main label {display:block;margin-top:24px}
-.file-tools main input,.file-tools pre {background:#0a0a0a;border:1px solid #333;border-radius:6px;padding:10px;margin-top:8px}
+.file-tools main input,.file-tools pre {background:#1a1a1a;border:none;border-radius:6px;padding:10px;margin-top:8px}
 .file-tools pre {white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font-size:12px;max-height:210px;overflow:auto}
 .tool-actions,.tool-reveal {display:flex;align-items:center;gap:8px;margin:20px 0 12px}
 .tool-actions button {border-radius:6px;padding:8px 14px;background:#292929;font-weight:500}

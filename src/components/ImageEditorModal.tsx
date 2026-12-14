@@ -568,7 +568,7 @@ export default function ImageEditorModal({
                 </div>
 
                 {/* Footer */}
-                <footer className="px-5 py-3 border-t border-neutral-800 bg-[#0d0d0d] flex items-center justify-between gap-4 text-xs">
+                <footer className="px-5 py-3 bg-[#101010] flex items-center justify-between gap-4 text-xs">
                     <div className="min-w-0 flex items-center gap-3">
                         {saveError ? (
                             <span role="alert" className="text-red-400 truncate">{saveError}</span>
@@ -579,7 +579,7 @@ export default function ImageEditorModal({
                                 <button
                                     type="button"
                                     onClick={() => window.electron.send('toMain', { type: 'openFile', path: savedPath })}
-                                    className="px-2 py-0.5 rounded bg-[#1a1a1a] hover:bg-[#242424] border border-[#2c2c2c] text-neutral-200 text-[11px]"
+                                    className="px-2 py-0.5 rounded bg-[#1c1c1c] hover:bg-[#262626] text-neutral-200 text-[11px]"
                                 >
                                     Show in folder
                                 </button>
@@ -599,7 +599,7 @@ export default function ImageEditorModal({
                             type="button"
                             onClick={onClose}
                             disabled={busy}
-                            className="px-3 py-1.5 rounded bg-[#181818] hover:bg-[#222] border border-[#2a2a2a] text-neutral-300 text-xs"
+                            className="px-3 py-1.5 rounded bg-[#1a1a1a] hover:bg-[#242424] text-neutral-300 text-xs"
                         >
                             Close
                         </button>

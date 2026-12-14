@@ -201,7 +201,6 @@ button:disabled {
     height: 100%;
     max-height: 850px;
     min-height: 0;
-    border: 1px solid #282828;
     border-radius: 10px;
     background: #0d0d0d;
     box-shadow: 0 24px 80px #000c;
@@ -215,8 +214,7 @@ button:disabled {
     justify-content: space-between;
     gap: 20px;
     padding: 12px 16px 12px 20px;
-    border-bottom: 1px solid #222;
-    background: #111;
+    background: #141414;
     flex-shrink: 0;
 }
 
@@ -226,8 +224,7 @@ button:disabled {
     justify-content: space-between;
     gap: 12px;
     padding: 8px 16px;
-    border-bottom: 1px solid #222;
-    background: #0c0c0c;
+    background: #101010;
     flex-shrink: 0;
 }
 
@@ -314,21 +311,18 @@ button:disabled {
 }
 
 .floating-panel-position .floating-panel-surface {
-    border: 1px solid #383838;
     background: #121212;
     border-radius: 12px;
-    box-shadow: 0 16px 44px #0008, 0 2px 6px #0004;
+    box-shadow: 0 18px 48px #000a, 0 2px 8px #0005;
 }
-.floating-panel-position[data-front=true] .floating-panel-surface { border-color: #505050; }
 .panel-bar {
     font: 500 13px system-ui, sans-serif;
     color: #eee;
-    background: #1b1b1b;
+    background: #1a1a1a;
     display: flex;
     align-items: center;
     gap: 10px;
     padding: 9px 12px 9px 16px;
-    border-bottom: 1px solid #2d2d2d;
     cursor: grab;
     touch-action: none;
     user-select: none;

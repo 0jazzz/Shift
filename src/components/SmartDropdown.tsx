@@ -36,29 +36,29 @@ const CATEGORY_META: Record<FormatCategory, {
     VIDEO: {
         label: 'VIDEO',
         dot: 'bg-neutral-500',
-        triggerActive: 'bg-[#1a1a1a] hover:bg-[#222] border-[#363636] text-neutral-300',
-        optionActive: 'bg-[#262626] border-[#444] text-neutral-200 font-semibold',
+        triggerActive: 'bg-[#1c1c1c] hover:bg-[#242424] text-neutral-200',
+        optionActive: 'bg-[#2a2a2a] text-neutral-100 font-semibold',
         headerText: 'text-neutral-400',
     },
     AUDIO: {
         label: 'AUDIO',
         dot: 'bg-neutral-500',
-        triggerActive: 'bg-[#1a1a1a] hover:bg-[#222] border-[#363636] text-neutral-300',
-        optionActive: 'bg-[#262626] border-[#444] text-neutral-200 font-semibold',
+        triggerActive: 'bg-[#1c1c1c] hover:bg-[#242424] text-neutral-200',
+        optionActive: 'bg-[#2a2a2a] text-neutral-100 font-semibold',
         headerText: 'text-neutral-400',
     },
     IMAGE: {
         label: 'IMAGE',
         dot: 'bg-neutral-500',
-        triggerActive: 'bg-[#1a1a1a] hover:bg-[#222] border-[#363636] text-neutral-300',
-        optionActive: 'bg-[#262626] border-[#444] text-neutral-200 font-semibold',
+        triggerActive: 'bg-[#1c1c1c] hover:bg-[#242424] text-neutral-200',
+        optionActive: 'bg-[#2a2a2a] text-neutral-100 font-semibold',
         headerText: 'text-neutral-400',
     },
     DOC: {
         label: 'DOCUMENT',
         dot: 'bg-neutral-500',
-        triggerActive: 'bg-[#1a1a1a] hover:bg-[#222] border-[#363636] text-neutral-300',
-        optionActive: 'bg-[#262626] border-[#444] text-neutral-200 font-semibold',
+        triggerActive: 'bg-[#1c1c1c] hover:bg-[#242424] text-neutral-200',
+        optionActive: 'bg-[#2a2a2a] text-neutral-100 font-semibold',
         headerText: 'text-neutral-400',
     },
 }
@@ -182,14 +182,14 @@ export default function SmartDropdown({
                         setOpen(true)
                     }
                 }}
-                className={`h-7 min-w-[104px] px-2.5 rounded border text-[11px] leading-none inline-flex items-center justify-center gap-1.5 shrink-0 transition-none focus:outline-none focus-visible:outline-none ${
+                className={`h-7 min-w-[104px] px-2.5 rounded text-[11px] leading-none inline-flex items-center justify-center gap-1.5 shrink-0 transition-none focus:outline-none focus-visible:outline-none ${
                     disabled
-                        ? 'bg-[#111] border-[#1f1f1f] text-neutral-600 cursor-not-allowed'
+                        ? 'bg-[#141414] text-neutral-600 cursor-not-allowed'
                         : selectedMeta
                             ? `${selectedMeta.triggerActive} font-mono`
                             : open
-                                ? 'bg-blue-500/20 border-transparent text-blue-200 font-sans'
-                                : 'bg-blue-500/15 hover:bg-blue-500/20 border-transparent text-blue-300 font-sans'
+                                ? 'bg-blue-500/20 text-blue-200 font-sans'
+                                : 'bg-blue-500/15 hover:bg-blue-500/20 text-blue-300 font-sans'
                 }`}
             >
                 <span className={`truncate leading-none ${selectedMeta ? 'font-semibold tracking-wider text-neutral-300' : 'font-medium'}`}>
@@ -216,7 +216,7 @@ export default function SmartDropdown({
                         width: position.width,
                         maxHeight: position.maxHeight,
                     }}
-                    className="fixed z-[6000] overflow-y-auto p-2 border border-[#2a2a2a] rounded-lg bg-[#0d0d0d] shadow-[0_16px_40px_rgba(0,0,0,0.9)] outline-none font-mono custom-scrollbar"
+                    className="fixed z-[6000] overflow-y-auto p-2 rounded-lg bg-[#121212] shadow-[0_16px_44px_rgba(0,0,0,0.9)] outline-none font-mono custom-scrollbar"
                     onKeyDown={event => {
                         if (event.key === 'Escape') {
                             event.preventDefault()
@@ -253,7 +253,7 @@ export default function SmartDropdown({
                     }}
                 >
                     {grouped.length <= 1 && (
-                        <div className="px-1 pb-1.5 mb-1.5 border-b border-[#1f1f1f] flex items-center justify-between text-[9px] text-neutral-500 tracking-wider uppercase">
+                        <div className="px-1 pb-1.5 mb-1.5 flex items-center justify-between text-[9px] text-neutral-500 tracking-wider uppercase">
                             <span>TARGET FORMAT</span>
                             <span>{options.length} {options.length === 1 ? 'OPT' : 'OPTS'}</span>
                         </div>
@@ -287,12 +287,12 @@ export default function SmartDropdown({
                                                     data-active={isHighlighted}
                                                     onPointerMove={() => setActive(index)}
                                                     onClick={() => choose(option)}
-                                                    className={`h-7 px-2 rounded border text-[11px] flex items-center justify-between cursor-pointer select-none transition-colors ${
+                                                    className={`h-7 px-2 rounded text-[11px] flex items-center justify-between cursor-pointer select-none transition-none ${
                                                         isSelected
                                                             ? meta.optionActive
                                                             : isHighlighted
-                                                                ? 'bg-[#1f1f1f] border-[#383838] text-white'
-                                                                : 'bg-[#141414] border-[#1f1f1f] text-neutral-300 hover:bg-[#1c1c1c] hover:text-white'
+                                                                ? 'bg-[#242424] text-white'
+                                                                : 'bg-[#181818] text-neutral-300 hover:bg-[#222] hover:text-white'
                                                     }`}
                                                 >
                                                     <span className="truncate">{option}</span>

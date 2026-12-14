@@ -32,7 +32,7 @@ export default function Header() {
             {/* Left: Logo & Status */}
             <div className="flex items-center gap-6 flex-1 min-w-0">
                 <div className="flex items-center gap-2.5 flex-shrink-0">
-                    <div className="w-6 h-6 rounded border border-[#222] bg-[#161616] flex items-center justify-center">
+                    <div className="w-6 h-6 rounded bg-[#161616] flex items-center justify-center">
                         <Monitor className="w-3 h-3 text-blue-400" />
                     </div>
                     <span className="font-medium text-neutral-300 tracking-wider">SHIFT</span>
@@ -54,10 +54,10 @@ export default function Header() {
                     <button
                         id="tour-logs-button"
                         onClick={toggleLogs}
-                        className={`flex items-center gap-1.5 px-2 py-1 border rounded text-xs font-mono transition-none cursor-pointer flex-shrink-0 ${
+                        className={`flex items-center gap-1.5 px-2 py-1 rounded text-xs font-mono transition-none cursor-pointer flex-shrink-0 ${
                             isLogsOpen
-                                ? 'bg-[#1a1a1a] text-white border-[#2a2a2a]'
-                                : 'border-transparent text-neutral-400 hover:text-white hover:bg-[#161616]'
+                                ? 'bg-[#1e1e1e] text-white'
+                                : 'text-neutral-400 hover:text-white hover:bg-[#161616]'
                         }`}
                     >
                         <Terminal className="w-3 h-3" />
@@ -66,10 +66,10 @@ export default function Header() {
                     <button
                         id="tour-archive-button"
                         onClick={toggleArchive}
-                        className={`flex items-center gap-1.5 px-2 py-1 border rounded text-xs font-mono transition-none cursor-pointer flex-shrink-0 ${
+                        className={`flex items-center gap-1.5 px-2 py-1 rounded text-xs font-mono transition-none cursor-pointer flex-shrink-0 ${
                             isArchiveOpen
-                                ? 'bg-[#1a1a1a] text-white border-[#2a2a2a]'
-                                : 'border-transparent text-neutral-400 hover:text-white hover:bg-[#161616]'
+                                ? 'bg-[#1e1e1e] text-white'
+                                : 'text-neutral-400 hover:text-white hover:bg-[#161616]'
                         }`}
                     >
                         <Clock className="w-3 h-3" />

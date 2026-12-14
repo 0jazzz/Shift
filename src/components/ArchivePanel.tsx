@@ -99,7 +99,7 @@ export default function ArchivePanel() {
                         animate={{ opacity: 1, scale: 1 }}
                         exit={{ opacity: 0, scale: 0.99 }}
                         transition={{ duration: 0.12 }}
-                        className="floating-panel-surface bg-[#0a0a0a] border border-[#222] rounded-xl shadow-[0_8px_30px_rgba(0,0,0,0.85)] w-full h-full flex flex-col overflow-hidden font-mono text-sm"
+                        className="floating-panel-surface bg-[#121212] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.9)] w-full h-full flex flex-col overflow-hidden font-mono text-sm"
                     >
                         <div className="panel-bar" onPointerDown={startDrag}>
                             <Clock size={16} className="text-neutral-400"/>
@@ -125,7 +125,7 @@ export default function ArchivePanel() {
                                                 initial={{ opacity: 0, y: 5 }}
                                                 animate={{ opacity: 1, y: 0 }}
                                                 exit={{ opacity: 0, y: 5 }}
-                                                className="absolute top-full right-0 mt-2 w-64 bg-[#111] border border-[#333] rounded-lg shadow-xl p-3 z-50 flex flex-col gap-2"
+                                                className="absolute top-full right-0 mt-2 w-64 bg-[#181818] rounded-lg shadow-2xl p-3 z-50 flex flex-col gap-2"
                                             >
                                                 <p className="text-xs text-neutral-300">Are you absolutely sure you want to clear your history? This action cannot be undone.</p>
                                                 <div className="flex items-center gap-2 mt-1">
@@ -168,12 +168,12 @@ export default function ArchivePanel() {
                                         const totalScheduled = item.items[0].batchTotal || completedCount
 
                                         return (
-                                            <div key={item.sessionId} className="border border-[#1a1a1a] rounded bg-[#0f0f0f] overflow-hidden">
+                                            <div key={item.sessionId} className="rounded bg-[#161616] overflow-hidden">
                                                 <div
                                                     onClick={() => toggleBatch(item.sessionId)}
-                                                    className="flex items-center gap-4 p-3 hover:bg-[#161616] cursor-pointer transition-none"
+                                                    className="flex items-center gap-4 p-3 hover:bg-[#1e1e1e] cursor-pointer transition-none"
                                                 >
-                                                    <div className="w-8 h-8 rounded bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
+                                                    <div className="w-8 h-8 rounded bg-blue-500/15 flex items-center justify-center shrink-0">
                                                         <Layers className="w-4 h-4 text-blue-400" />
                                                     </div>
 
@@ -202,7 +202,7 @@ export default function ArchivePanel() {
                                                             initial={{ height: 0 }}
                                                             animate={{ height: 'auto' }}
                                                             exit={{ height: 0 }}
-                                                            className="overflow-hidden border-t border-[#1a1a1a] bg-[#0c0c0c]"
+                                                            className="overflow-hidden bg-[#121212]"
                                                         >
                                                             <div className="p-2 space-y-1">
                                                                 {item.items.map(entry => (
@@ -237,7 +237,7 @@ export default function ArchivePanel() {
 
 function SingleEntry({ entry, Icon, onOpen, isSubItem = false }: { entry: ArchiveEntry, Icon: any, onOpen: (p: string) => void, isSubItem?: boolean }) {
     return (
-        <div className={`group flex items-center gap-3 p-3 rounded hover:bg-[#1a1a1a] border border-transparent hover:border-[#222] transition-none ${isSubItem ? 'pl-4' : ''}`}>
+        <div className={`group flex items-center gap-3 p-3 rounded hover:bg-[#1a1a1a] transition-none ${isSubItem ? 'pl-4' : ''}`}>
             <div className="w-6 h-6 rounded bg-[#161616] flex items-center justify-center shrink-0">
                 <Icon className="w-3 h-3 text-neutral-500" />
             </div>

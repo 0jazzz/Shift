@@ -112,10 +112,10 @@ export default function FirstRunModal({ missingDeps, onDismiss }: FirstRunModalP
                     initial={{ scale: 0.95, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
                     exit={{ scale: 0.95, opacity: 0 }}
-                    className="bg-[#0a0a0a] border border-[#1a1a1a] rounded-lg max-w-2xl w-full overflow-hidden shadow-2xl"
+                    className="bg-[#0c0c0c] rounded-lg max-w-2xl w-full overflow-hidden shadow-2xl"
                 >
                     {/* Header - Windows Style */}
-                    <div className="bg-[#111] border-b border-[#1a1a1a] p-3 flex items-center gap-3">
+                    <div className="bg-[#141414] p-3 flex items-center gap-3">
                         <div className="flex items-center gap-2 text-xs text-neutral-400">
                             <Terminal className="w-3.5 h-3.5" />
                             <span>SHIFT://DEPENDENCY_MANAGER</span>
@@ -123,14 +123,14 @@ export default function FirstRunModal({ missingDeps, onDismiss }: FirstRunModalP
                         <button
                             onClick={onDismiss}
                             title={!allDone ? "You will be able to close this after all dependencies are installed" : "Close"}
-                            className="ml-auto p-1 rounded transition-colors hover:bg-white/5 text-neutral-500 hover:text-white"
+                            className="ml-auto p-1 rounded transition-none hover:bg-white/5 text-neutral-500 hover:text-white"
                         >
                             <X className="w-4 h-4" />
                         </button>
                     </div>
 
                     {/* System Status */}
-                    <div className="bg-[#080808] border-b border-[#1a1a1a] p-3 text-xs">
+                    <div className="bg-[#101010] p-3 text-xs">
                         <div className="flex items-center gap-4 text-neutral-500">
                             <span className="text-amber-500">⚠ MISSING_DEPS: {missingDeps.length}</span>
                             <span>|</span>
@@ -150,10 +150,10 @@ export default function FirstRunModal({ missingDeps, onDismiss }: FirstRunModalP
                             return (
                                 <div
                                     key={dep}
-                                    className="bg-[#111] border border-[#1a1a1a] rounded p-3 flex items-center gap-4"
+                                    className="bg-[#141414] rounded p-3 flex items-center gap-4"
                                 >
                                     {/* Status Icon */}
-                                    <div className="w-8 h-8 rounded border border-[#222] bg-[#0a0a0a] flex items-center justify-center">
+                                    <div className="w-8 h-8 rounded bg-[#1c1c1c] flex items-center justify-center">
                                         {status.status === 'done' && <Check className="w-4 h-4 text-green-500" />}
                                         {status.status === 'error' && <AlertTriangle className="w-4 h-4 text-red-500" />}
                                         {status.status === 'pending' && <Download className="w-4 h-4 text-neutral-600" />}
@@ -203,7 +203,7 @@ export default function FirstRunModal({ missingDeps, onDismiss }: FirstRunModalP
                     </div>
 
                     {/* Terminal Log */}
-                    <div ref={logRef} className="bg-[#050505] border-t border-[#1a1a1a] p-3 h-32 overflow-y-auto custom-scrollbar">
+                    <div ref={logRef} className="bg-[#080808] p-3 h-32 overflow-y-auto custom-scrollbar">
                         <div className="text-[10px] text-neutral-600 space-y-0.5">
                             {logs.map((log, i) => (
                                 <div key={i} className="font-mono">
@@ -216,7 +216,7 @@ export default function FirstRunModal({ missingDeps, onDismiss }: FirstRunModalP
                     </div>
 
                     {/* Actions */}
-                    <div className="bg-[#0a0a0a] border-t border-[#1a1a1a] p-4 flex items-center justify-between">
+                    <div className="bg-[#121212] p-4 flex items-center justify-between">
                         <div className="text-xs text-neutral-600">
                             Dependencies will be installed to ./bin
                         </div>

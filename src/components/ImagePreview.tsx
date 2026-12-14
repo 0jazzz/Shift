@@ -176,7 +176,7 @@ export default function ImagePreview({ name, path, browserFile, outputPath, onCl
                 <div className={`image-preview-canvas ${actualSize ? 'actual-size' : ''}`}>
                     {error || decodeError ? <div className="preview-message"><ImageOff size={28} /><p>{error || 'This image could not be displayed. You can still convert the file.'}</p></div> : url ? <img key={selectedPath} src={url} alt={name} decoding="async" onError={() => setDecodeError(true)} onLoad={event => setDimensions(`${event.currentTarget.naturalWidth} × ${event.currentTarget.naturalHeight}`)} /> : <div className="preview-message"><Loader2 className="animate-spin" /><p>Loading preview…</p></div>}
                 </div>
-                <footer className="px-5 py-3 border-t border-neutral-800 text-[11px] text-neutral-500">{actualSize ? 'Scroll to explore the image' : 'Image fitted to the window'}<span className="float-right">Esc to close</span></footer>
+                <footer className="px-5 py-3 bg-[#101010] text-[11px] text-neutral-500">{actualSize ? 'Scroll to explore the image' : 'Image fitted to the window'}<span className="float-right">Esc to close</span></footer>
             </div>
         </div>, document.body,
     )

@@ -730,7 +730,7 @@ function App() {
                                 animate={{ scale: 1, opacity: 1 }}
                                 exit={{ scale: 0.96, opacity: 0 }}
                                 transition={{ duration: 0.14 }}
-                                className="bg-[#0e0e0e] border border-[#262626] rounded-lg p-5 shadow-2xl max-w-sm w-full"
+                                className="bg-[#121212] rounded-lg p-5 shadow-2xl max-w-sm w-full"
                             >
                                 <h3 className="text-sm font-bold text-white mb-2 tracking-wider uppercase">End this batch?</h3>
                                 <p className="text-neutral-400 text-xs mb-5 leading-relaxed">
@@ -739,7 +739,7 @@ function App() {
                                 <div className="flex items-center gap-2.5">
                                     <button
                                         onClick={() => setShowQuitConfirm(false)}
-                                        className="flex-1 px-4 py-2 rounded bg-[#1a1a1a] border border-[#2a2a2a] text-neutral-200 hover:bg-[#242424] font-medium text-xs transition-colors"
+                                        className="flex-1 px-4 py-2 rounded bg-[#1c1c1c] text-neutral-200 hover:bg-[#262626] font-medium text-xs transition-none"
                                     >
                                         CANCEL
                                     </button>
@@ -809,7 +809,7 @@ function App() {
 
             {initNotice && (
                 <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 font-mono">
-                    <div className="bg-[#0e0e0e] border border-[#242424] rounded-lg p-5 max-w-sm w-full mx-4 shadow-xl">
+                    <div className="bg-[#121212] rounded-lg p-5 max-w-sm w-full mx-4 shadow-2xl">
                         <h3 className={`text-xs font-bold tracking-wider uppercase mb-2 ${initNotice.type === 'warning' ? 'text-amber-400' : 'text-blue-400'}`}>
                             {initNotice.type === 'warning' ? 'Warning' : 'Output Folder Status'}
                         </h3>

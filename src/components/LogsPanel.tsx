@@ -45,7 +45,7 @@ export default function LogsPanel() {
                         animate={{ opacity: 1, scale: 1 }}
                         exit={{ opacity: 0, scale: 0.99 }}
                         transition={{ duration: 0.12 }}
-                        className="floating-panel-surface w-full h-full bg-[#0a0a0a] border border-[#222] rounded-lg shadow-[0_8px_30px_rgba(0,0,0,0.8)] font-mono text-xs flex flex-col overflow-hidden"
+                        className="floating-panel-surface w-full h-full bg-[#121212] rounded-lg shadow-[0_16px_48px_rgba(0,0,0,0.9)] font-mono text-xs flex flex-col overflow-hidden"
                     >
                         <div className="panel-bar" onPointerDown={startDrag}>
                             <Terminal size={16} className="text-neutral-400"/>

@@ -149,7 +149,7 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
                 <motion.div initial={false} animate={{ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }} transition={transition} className="tour-highlight" />
             </> : <div className="tour-shade" style={{ inset: 0 }} />}
             <motion.section initial={false} animate={{ x: cardX, y: cardY }} transition={transition} role="dialog" aria-label="Quick tour" aria-describedby="tour-description"
-                className="tour-card absolute pointer-events-auto bg-[#0a0a0a] border border-neutral-800 p-5 rounded-xl shadow-xl"
+                className="tour-card absolute pointer-events-auto bg-[#121212] p-5 rounded-xl shadow-2xl"
                 style={{ width, height: Math.min(cardHeight, vh - 24), visibility: bounds ? 'visible' : 'hidden', overflowY: 'auto' }}>
                 <div className="flex items-center justify-between mb-4">
                     <div className="w-9 h-9 rounded-lg bg-blue-500/15 flex items-center justify-center text-blue-400"><Icon className="w-4 h-4" /></div>

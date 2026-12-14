@@ -13,7 +13,7 @@ export default class AppErrorBoundary extends Component<{ children: ReactNode },
                 <h1 className="text-lg font-semibold">Shift couldn’t display this screen</h1>
                 <p className="text-sm text-neutral-400">Reload the app to try again. Files already saved on disk are unaffected.</p>
                 {import.meta.env.DEV && this.state.error && (
-                    <pre className="text-xs font-mono text-red-400 bg-[#141414] border border-[#262626] rounded p-2.5 overflow-auto max-h-32 whitespace-pre-wrap break-words">
+                    <pre className="text-xs font-mono text-red-400 bg-[#141414] rounded p-2.5 overflow-auto max-h-32 whitespace-pre-wrap break-words">
                         {this.state.error}
                     </pre>
                 )}
