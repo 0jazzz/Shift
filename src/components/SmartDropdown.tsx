@@ -182,23 +182,23 @@ export default function SmartDropdown({
                         setOpen(true)
                     }
                 }}
-                className={`h-7 min-w-[108px] px-2.5 rounded border font-mono text-[11px] flex items-center justify-between gap-2 shrink-0 transition-colors focus:outline-none focus-visible:outline-none ${
+                className={`h-7 min-w-[104px] px-2.5 rounded border text-[11px] leading-none inline-flex items-center justify-center gap-1.5 shrink-0 transition-none focus:outline-none focus-visible:outline-none ${
                     disabled
                         ? 'bg-[#111] border-[#1f1f1f] text-neutral-600 cursor-not-allowed'
                         : selectedMeta
-                            ? selectedMeta.triggerActive
+                            ? `${selectedMeta.triggerActive} font-mono`
                             : open
-                                ? 'bg-[#192333] border-[#3b506c] text-blue-300'
-                                : 'bg-[#121a26] hover:bg-[#192333] border-[#29394f] hover:border-[#3b506c] text-blue-400'
+                                ? 'bg-blue-500/20 border-transparent text-blue-200 font-sans'
+                                : 'bg-blue-500/15 hover:bg-blue-500/20 border-transparent text-blue-300 font-sans'
                 }`}
             >
-                <span className={`truncate ${selectedMeta ? 'font-semibold tracking-wider text-neutral-300' : 'font-semibold tracking-wide text-blue-400'}`}>
+                <span className={`truncate leading-none ${selectedMeta ? 'font-semibold tracking-wider text-neutral-300' : 'font-medium'}`}>
                     {displayValue}
                 </span>
                 <ChevronDown
                     size={12}
                     aria-hidden="true"
-                    className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-180 text-blue-300' : selectedMeta ? 'text-neutral-500' : 'text-blue-400/80'}`}
+                    className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-180 text-blue-200' : selectedMeta ? 'text-neutral-500' : 'text-blue-300/80'}`}
                 />
             </button>
 

@@ -347,6 +347,45 @@ fn execute(id: &str, opt: &str, files: &[String], dest: Option<&str>) -> Result<
                             let (w, h) = dims()?;
                             fill(w, h)
                         }
+                        "imgcroprect" => {
+                            let parts: Vec<u32> = opt
+                                .split(',')
+                                .map(|p| p.trim().parse::<u32>())
+                                .collect::<std::result::Result<Vec<_>, _>>()?;
+                            if parts.len() != 4 {
+                                return Err("Use x,y,width,height".into());
+                            }
+                            let (x, y, w, h) = (parts[0], parts[1], parts[2], parts[3]);
+                            if w == 0 || h == 0 || x >= img.width() || y >= img.height() {
+                                return Err("Crop region is outside the image".into());
+                            }
+                            let cw = w.min(img.width() - x);
+                            let ch = h.min(img.height() - y);
+                            img.crop_imm(x, y, cw, ch)
+                        }
+                        "imgtransform" => {
+                            let parts: Vec<&str> = opt.split(',').map(|p| p.trim()).collect();
+                            if parts.len() != 3 {
+                                return Err("Use angle,flipH,flipV".into());
+                            }
+                            let angle = parts[0].parse::<i32>()?.rem_euclid(360);
+                            let flip_h = parts[1] == "1" || parts[1].eq_ignore_ascii_case("true");
+                            let flip_v = parts[2] == "1" || parts[2].eq_ignore_ascii_case("true");
+                            let mut out = match angle {
+                                90 => img.rotate90(),
+                                180 => img.rotate180(),
+                                270 => img.rotate270(),
+                                0 => img,
+                                _ => return Err("Angle must be a multiple of 90".into()),
+                            };
+                            if flip_h {
+                                out = out.fliph();
+                            }
+                            if flip_v {
+                                out = out.flipv();
+                            }
+                            out
+                        }
                         "imgicon" => image::DynamicImage::ImageRgba8(fill(256, 256).into_rgba8()),
                         "imgavatar" => {
                             let mut rgba = fill(512, 512).into_rgba8();
@@ -373,14 +412,28 @@ fn execute(id: &str, opt: &str, files: &[String], dest: Option<&str>) -> Result<
                         "imgwebp" | "imgstrip" => img,
                         _ => return Err("Unknown image operation".into()),
                     };
-                    output.write_to(
-                        &mut buffer,
-                        match id {
+                    let target_ext = dest
+                        .and_then(|p| Path::new(p).extension())
+                        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+                    if matches!(id, "imgcroprect" | "imgtransform")
+                        && matches!(target_ext.as_deref(), Some("jpg" | "jpeg"))
+                    {
+                        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buffer, 92)
+                            .encode_image(&output.to_rgb8())?;
+                    } else {
+                        let format = match id {
                             "imgicon" => image::ImageFormat::Ico,
                             "imgwebp" => image::ImageFormat::WebP,
+                            "imgcroprect" | "imgtransform" => match target_ext.as_deref() {
+                                Some("webp") => image::ImageFormat::WebP,
+                                Some("bmp") => image::ImageFormat::Bmp,
+                                Some("gif") => image::ImageFormat::Gif,
+                                _ => image::ImageFormat::Png,
+                            },
                             _ => image::ImageFormat::Png,
-                        },
-                    )?;
+                        };
+                        output.write_to(&mut buffer, format)?;
+                    }
                 }
             }
         }
@@ -508,6 +561,23 @@ mod tests {
         );
         // Overwriting an existing non-source output file succeeds
         execute("imgcompress", " 82 ", &files, Some(&path("imgfit")))?;
+        // Interactive crop rect and transform (rotate + flip)
+        let cropped = path("cropped.jpg");
+        execute("imgcroprect", "10,5,40,20", &files, Some(&cropped))?;
+        assert_eq!(
+            image::ImageReader::open(&cropped)?
+                .with_guessed_format()?
+                .into_dimensions()?,
+            (40, 20)
+        );
+        let transformed = path("rotated.png");
+        execute("imgtransform", "270,1,0", &files, Some(&transformed))?;
+        assert_eq!(
+            image::ImageReader::open(&transformed)?
+                .with_guessed_format()?
+                .into_dimensions()?,
+            (50, 100)
+        );
         // Duplicate filenames from different directories are deduplicated in ZIP
         std::fs::create_dir(dir.path().join("a"))?;
         std::fs::create_dir(dir.path().join("b"))?;

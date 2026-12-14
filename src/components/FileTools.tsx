@@ -4,6 +4,7 @@ import { open, save } from '@tauri-apps/plugin-dialog'
 import { Archive, Check, ChevronDown, Crop, File, FileStack, Maximize, RotateCw, X } from 'lucide-react'
 import { tools, type Tool } from '../tools'
 import { useImageThumbnail } from './ImagePreview'
+import ImageEditorModal from './ImageEditorModal'
 import './file-tools.css'
 
 const extensions: Record<string,string> = {yaml:'yaml',tocsv:'csv',totsv:'tsv',tojsonl:'jsonl'}
@@ -80,7 +81,17 @@ export default function FileTools() {
         window.addEventListener('shift-tools',show)
         return ()=>window.removeEventListener('shift-tools',show)
     },[])
-    return active ? <Workspace initial={active} close={()=>setActive(undefined)}/> : null
+    if (!active) return null
+    if ((active.tool.id === 'imgcrop' || active.tool.id === 'imgrotate') && active.files[0]) {
+        return (
+            <ImageEditorModal
+                path={active.files[0]}
+                initialMode={active.tool.id === 'imgcrop' ? 'crop' : 'rotate'}
+                onClose={() => setActive(undefined)}
+            />
+        )
+    }
+    return <Workspace initial={active} close={()=>setActive(undefined)}/>
 }
 
 function Workspace({initial,close}:{initial:Selection,close:()=>void}){
