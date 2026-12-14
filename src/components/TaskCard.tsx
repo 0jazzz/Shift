@@ -111,7 +111,7 @@ function TaskCard({
     return (
         <article
             aria-label={name}
-            className={`group relative rounded-md border font-mono text-xs overflow-hidden transition-colors ${
+            className={`group relative rounded-md border font-mono text-xs overflow-hidden transition-none ${
                 status === 'converting'
                     ? 'bg-[#0e131f] border-blue-500/30'
                     : status === 'done'

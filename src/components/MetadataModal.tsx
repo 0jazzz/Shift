@@ -432,10 +432,9 @@ export default function MetadataModal() {
                     </div>
                 </div>
 
-                {/* Scrollable Content — isolated paint/layout containment for 60fps scrolling */}
+                {/* Scrollable Content */}
                 <div
-                    className="p-5 overflow-y-auto overflow-x-hidden custom-scrollbar flex-1 min-h-0 space-y-6"
-                    style={{ contain: 'content' }}
+                    className="p-5 overflow-y-auto overflow-x-hidden custom-scrollbar flex-1 min-h-0 space-y-6 overscroll-contain"
                 >
                     {metadataError && (
                         <p role="alert" className="text-xs font-mono text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded px-3 py-2">

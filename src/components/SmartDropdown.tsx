@@ -188,17 +188,17 @@ export default function SmartDropdown({
                         : selectedMeta
                             ? selectedMeta.triggerActive
                             : open
-                                ? 'bg-[#1a1a1a] border-[#3a3a3a] text-white'
-                                : 'bg-[#131313] hover:bg-[#191919] border-[#282828] hover:border-[#3a3a3a] text-neutral-300'
+                                ? 'bg-blue-500/15 border-blue-400 text-blue-300'
+                                : 'bg-blue-500/10 hover:bg-blue-500/20 border-blue-500/40 hover:border-blue-400/60 text-blue-400 shadow-[0_0_12px_rgba(59,130,246,0.12)]'
                 }`}
             >
-                <span className={`truncate ${selectedMeta ? 'font-semibold tracking-wider' : 'font-medium text-neutral-400'}`}>
+                <span className={`truncate ${selectedMeta ? 'font-semibold tracking-wider text-neutral-300' : 'font-semibold tracking-wide text-blue-400'}`}>
                     {displayValue}
                 </span>
                 <ChevronDown
                     size={12}
                     aria-hidden="true"
-                    className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-180 text-neutral-200' : 'text-neutral-500'}`}
+                    className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-180 text-blue-300' : selectedMeta ? 'text-neutral-500' : 'text-blue-400/80'}`}
                 />
             </button>
 

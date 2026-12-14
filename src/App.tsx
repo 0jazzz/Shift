@@ -100,6 +100,7 @@ function App() {
         setOutputPath,
         qualityPreset,
         setQualityPreset,
+        isSettingsOpen,
     } = useAppStore(useShallow(state => ({
         tasks: state.tasks,
         addTasks: state.addTasks,
@@ -116,6 +117,7 @@ function App() {
         setOutputPath: state.setOutputPath,
         qualityPreset: state.qualityPreset,
         setQualityPreset: state.setQualityPreset,
+        isSettingsOpen: state.isSettingsOpen,
     })))
 
     const [missingDeps, setMissingDeps] = useState<string[]>([])
@@ -751,6 +753,27 @@ function App() {
                 onReplayOnboarding={replayOnboarding}
                 onReplaySplash={replaySplash}
             />
+
+            {!showSplash && !isSettingsOpen && (
+                <div className="fixed top-12 right-5 z-[9998] flex items-center gap-2 pointer-events-auto select-none">
+                    <button
+                        type="button"
+                        onClick={replayOnboarding}
+                        className="px-2.5 py-1 text-[11px] font-mono bg-[#141414]/90 hover:bg-[#202020] text-neutral-400 hover:text-white rounded border border-[#2a2a2a] shadow-lg transition-colors flex items-center gap-1.5"
+                        title="Replay Onboarding Tour"
+                    >
+                        <span>▶ Replay Onboarding</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={replaySplash}
+                        className="px-2.5 py-1 text-[11px] font-mono bg-[#141414]/90 hover:bg-[#202020] text-neutral-400 hover:text-white rounded border border-[#2a2a2a] shadow-lg transition-colors flex items-center gap-1.5"
+                        title="Replay Splash Screen"
+                    >
+                        <span>▶ Replay Splash</span>
+                    </button>
+                </div>
+            )}
 
             <AnimatePresence>
                 {showSplash && (
