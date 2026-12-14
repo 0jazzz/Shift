@@ -119,7 +119,7 @@ function TaskCard({
                         ? 'bg-[#0c120e] border-emerald-500/25'
                         : status === 'error'
                             ? 'bg-[#140c0c] border-red-500/30'
-                            : 'bg-[#0d0d0d] hover:bg-[#111111] border-[#1c1c1c] hover:border-[#2a2a2a]'
+                            : 'bg-[#111111] hover:bg-[#151515] border-transparent'
             }`}
         >
             <div className="flex items-center justify-between gap-3 px-3 py-2 h-[54px]">
@@ -229,8 +229,8 @@ function TaskCard({
                 {/* Right: Conversion Format Pipeline & Actions */}
                 <div className="flex items-center gap-2 shrink-0">
                     {availableFormats?.length !== 0 && (
-                    <div className="flex items-center gap-1.5 bg-[#080808] border border-[#1a1a1a] rounded-md p-1">
-                        <span className="h-7 min-w-[44px] px-2 rounded bg-[#131313] border border-[#222] text-[10px] font-semibold text-neutral-400 flex items-center justify-center tracking-wider">
+                    <div className="flex items-center gap-1.5 bg-[#0a0a0a] rounded-md p-1">
+                        <span className="h-7 min-w-[44px] px-2 rounded bg-[#181818] text-[10px] font-semibold text-neutral-400 flex items-center justify-center tracking-wider">
                             {ext}
                         </span>
                         <ArrowRight className="w-3 h-3 text-neutral-600 shrink-0" />
@@ -253,7 +253,7 @@ function TaskCard({
                                 onClick={() => setPreviewOpen(true)}
                                 title="Preview image"
                                 aria-label={`Inspect ${name}`}
-                                className="w-7 h-7 rounded bg-[#141414] hover:bg-[#1f1f1f] border border-[#222] hover:border-purple-500/40 text-neutral-400 hover:text-purple-300 flex items-center justify-center transition-colors"
+                                className="w-7 h-7 rounded bg-[#181818] hover:bg-[#242424] text-neutral-400 hover:text-purple-300 flex items-center justify-center transition-none"
                             >
                                 <Eye className="w-3.5 h-3.5" />
                             </button>
@@ -265,7 +265,7 @@ function TaskCard({
                                 onClick={() => window.electron?.send('toMain', { type: 'openFile', path: outputPath })}
                                 title="Open output folder"
                                 aria-label={`Open output folder for ${name}`}
-                                className="h-7 px-2 rounded bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-[10px] font-medium flex items-center gap-1.5 transition-colors"
+                                className="h-7 px-2 rounded bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-[10px] font-medium flex items-center gap-1.5 transition-none"
                             >
                                 <FolderOpen className="w-3.5 h-3.5" />
                                 <span className="hidden sm:inline">FOLDER</span>
@@ -278,7 +278,7 @@ function TaskCard({
                                 onClick={() => onEditMetadata(id)}
                                 title="Edit metadata"
                                 aria-label={`Edit metadata for ${name}`}
-                                className="w-7 h-7 rounded bg-[#141414] hover:bg-[#1f1f1f] border border-[#222] hover:border-blue-500/40 text-neutral-400 hover:text-blue-300 flex items-center justify-center transition-colors"
+                                className="w-7 h-7 rounded bg-[#181818] hover:bg-[#242424] text-neutral-400 hover:text-blue-300 flex items-center justify-center transition-none"
                             >
                                 <FilePenLine className="w-3.5 h-3.5" />
                             </button>
@@ -290,7 +290,7 @@ function TaskCard({
                             disabled={status === 'converting'}
                             title="Remove file"
                             aria-label={`Remove ${name}`}
-                            className="w-7 h-7 rounded bg-[#141414] hover:bg-red-500/15 border border-[#222] hover:border-red-500/40 text-neutral-400 hover:text-red-400 disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center transition-colors"
+                            className="w-7 h-7 rounded bg-[#181818] hover:bg-red-500/15 text-neutral-400 hover:text-red-400 disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center transition-none"
                         >
                             <X className="w-3.5 h-3.5" />
                         </button>

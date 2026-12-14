@@ -78,10 +78,10 @@ export default function HeroDropZone({ onFileDrop, compact = false }: HeroDropZo
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
-                className={`dropzone shrink-0 relative rounded-md border font-mono overflow-hidden cursor-pointer transition-colors duration-100 ${
+                className={`dropzone shrink-0 relative rounded-md font-mono overflow-hidden cursor-pointer transition-colors duration-100 ${
                     isDragging
-                        ? 'border-blue-500 bg-blue-500/10'
-                        : 'border-[#1f1f1f] hover:border-[#303030] bg-[#0a0a0a] hover:bg-[#0e0e0e]'
+                        ? 'bg-blue-500/10'
+                        : 'bg-[#0e0e0e] hover:bg-[#131313]'
                 }`}
             >
                 <input
@@ -97,10 +97,10 @@ export default function HeroDropZone({ onFileDrop, compact = false }: HeroDropZo
                 />
                 <div className="h-11 px-3.5 flex items-center justify-between gap-4">
                     <div className="flex items-center gap-3 min-w-0">
-                        <div className={`w-7 h-7 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                        <div className={`w-7 h-7 rounded flex items-center justify-center shrink-0 transition-none ${
                             isDragging
-                                ? 'border-blue-500/50 bg-blue-500/15 text-blue-400'
-                                : 'border-[#242424] bg-[#121212] text-neutral-400'
+                                ? 'bg-blue-500/15 text-blue-400'
+                                : 'bg-[#181818] text-neutral-400'
                         }`}>
                             <Upload className="w-3.5 h-3.5" />
                         </div>
@@ -124,10 +124,10 @@ export default function HeroDropZone({ onFileDrop, compact = false }: HeroDropZo
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
-            className={`dropzone relative rounded border font-mono overflow-hidden cursor-pointer transition-colors duration-100
+            className={`dropzone relative rounded-xl font-mono overflow-hidden cursor-pointer transition-colors duration-100
         ${isDragging
-                    ? 'border-blue-500 bg-blue-500/5'
-                    : 'border-[#1a1a1a] hover:border-[#2a2a2a] bg-[#0a0a0a]'}`}
+                    ? 'bg-blue-500/5'
+                    : 'bg-[#111]'}`}
         >
             <input
                 ref={inputRef}

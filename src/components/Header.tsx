@@ -21,7 +21,7 @@ export default function Header() {
 
     return (
         <div
-            className="h-10 shrink-0 bg-[#0a0a0a] border-b border-[#1a1a1a] flex items-center px-4 justify-between font-mono text-xs select-none"
+            className="h-10 shrink-0 bg-[#0a0a0a] flex items-center px-4 justify-between font-mono text-xs select-none"
             onPointerDown={(e) => {
                 // Start drag if we didn't click a button or interactive element
                 if (!(e.target as HTMLElement).closest('button')) {

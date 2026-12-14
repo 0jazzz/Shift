@@ -549,17 +549,17 @@ function App() {
 
                 {tasks.length > 0 && (
                     <section
-                        className="flex-1 min-h-0 flex flex-col rounded-md border border-[#1f1f1f] bg-[#0a0a0a] overflow-hidden font-mono"
+                        className="flex-1 min-h-0 flex flex-col rounded-md bg-[#0a0a0a] overflow-hidden font-mono"
                         aria-label="Conversion queue"
                     >
-                        <div className="queue-heading flex flex-wrap items-center justify-between gap-3 px-3.5 py-2 border-b border-[#1f1f1f] bg-[#111] shrink-0">
+                        <div className="queue-heading flex flex-wrap items-center justify-between gap-3 px-3.5 py-2 bg-[#111] shrink-0">
                             <div className="flex items-center gap-3">
                                 <div className="flex items-center gap-2">
                                     <Layers className="w-3.5 h-3.5 text-blue-400" />
                                     <span className="font-bold tracking-wider text-neutral-200 text-xs text-nowrap">
                                         Conversion queue
                                     </span>
-                                    <span className="bg-[#1a1a1a] border border-[#262626] px-2 py-0.5 rounded text-[10px] text-neutral-400 tabular-nums text-nowrap">
+                                    <span className="bg-[#1a1a1a] px-2 py-0.5 rounded text-[10px] text-neutral-400 tabular-nums text-nowrap">
                                         {tasks.length} {tasks.length === 1 ? 'FILE' : 'FILES'}
                                     </span>
                                 </div>
@@ -573,7 +573,7 @@ function App() {
 
                             <div className="flex items-center gap-2">
                                 <div
-                                    className="hidden md:flex items-center bg-[#151515] border border-[#262626] rounded p-0.5 text-[10px]"
+                                    className="hidden md:flex items-center bg-[#181818] rounded p-0.5 text-[10px]"
                                     title="Output Quality / Size Preset"
                                 >
                                     {(['high', 'balanced', 'compact'] as const).map((preset) => (
@@ -583,8 +583,8 @@ function App() {
                                             onClick={() => setQualityPreset(preset)}
                                             className={`px-2 py-0.5 rounded uppercase transition-colors ${
                                                 qualityPreset === preset
-                                                    ? 'bg-[#282828] text-neutral-200 border border-[#3a3a3a]'
-                                                    : 'text-neutral-500 hover:text-neutral-300 border border-transparent'
+                                                    ? 'bg-[#2a2a2a] text-neutral-200'
+                                                    : 'text-neutral-500 hover:text-neutral-300'
                                             }`}
                                         >
                                             {preset}
@@ -612,7 +612,7 @@ function App() {
                                     <button
                                         type="button"
                                         onClick={clearCompleted}
-                                        className="h-7 px-2.5 rounded bg-[#161616] hover:bg-[#222] border border-[#262626] text-[10px] text-neutral-300 hover:text-white flex items-center gap-1.5 transition-colors"
+                                        className="h-7 px-2.5 rounded bg-[#1a1a1a] hover:bg-[#242424] text-[10px] text-neutral-300 hover:text-white flex items-center gap-1.5 transition-none"
                                         aria-label="Clear completed files"
                                         title="Clear Completed"
                                     >
@@ -626,10 +626,10 @@ function App() {
                                     onClick={removeAllTasks}
                                     disabled={isConverting}
                                     title={isConverting ? 'Cannot clear during active conversion' : 'Clear all queued files'}
-                                    className={`h-7 px-2.5 rounded border flex items-center gap-1.5 text-[10px] font-medium transition-colors ${
+                                    className={`h-7 px-2.5 rounded flex items-center gap-1.5 text-[10px] font-medium transition-none ${
                                         isConverting
-                                            ? 'bg-[#121212] border-[#1f1f1f] text-neutral-600 cursor-not-allowed'
-                                            : 'bg-[#161616] hover:bg-red-500/15 border-[#262626] hover:border-red-500/35 text-neutral-400 hover:text-red-400'
+                                            ? 'bg-[#141414] text-neutral-600 cursor-not-allowed'
+                                            : 'bg-[#1a1a1a] hover:bg-red-500/15 text-neutral-400 hover:text-red-400'
                                     }`}
                                 >
                                     <Trash2 className="w-3 h-3" />
@@ -659,7 +659,7 @@ function App() {
                                     ? tasks.length > 1 && isConverting
                                         ? 'bg-[#0d1322] text-white border border-blue-500/40'
                                         : 'bg-blue-600 hover:bg-blue-500 text-white border border-blue-400/30 shadow-[0_0_20px_rgba(37,99,235,0.2)]'
-                                    : 'bg-[#111] border border-[#222] text-neutral-500 cursor-not-allowed'
+                                    : 'bg-[#111] text-neutral-500 cursor-not-allowed'
                             }`}
                         >
                             {isConverting || isPaused ? (
@@ -766,7 +766,7 @@ function App() {
                     <button
                         type="button"
                         onClick={replayOnboarding}
-                        className="px-2.5 py-1 text-[11px] font-mono bg-[#141414]/90 hover:bg-[#202020] text-neutral-400 hover:text-white rounded border border-[#2a2a2a] shadow-lg transition-none flex items-center gap-1.5"
+                        className="px-2.5 py-1 text-[11px] font-mono bg-[#141414]/90 hover:bg-[#202020] text-neutral-400 hover:text-white rounded shadow-lg transition-none flex items-center gap-1.5"
                         title="Replay Onboarding Tour"
                     >
                         <span>▶ Replay Onboarding</span>
@@ -774,7 +774,7 @@ function App() {
                     <button
                         type="button"
                         onClick={replaySplash}
-                        className="px-2.5 py-1 text-[11px] font-mono bg-[#141414]/90 hover:bg-[#202020] text-neutral-400 hover:text-white rounded border border-[#2a2a2a] shadow-lg transition-none flex items-center gap-1.5"
+                        className="px-2.5 py-1 text-[11px] font-mono bg-[#141414]/90 hover:bg-[#202020] text-neutral-400 hover:text-white rounded shadow-lg transition-none flex items-center gap-1.5"
                         title="Replay Splash Screen"
                     >
                         <span>▶ Replay Splash</span>
