@@ -136,7 +136,7 @@ function Workspace({initial,close}:{initial:Selection,close:()=>void}){
             {multiple ? <button className="tool-picker" disabled={busy} onClick={pick}>Add {tool.id==='pdfmerge'?'PDFs':'files'}…</button> :
                 <div className="tool-picker">{thumb?<img src={thumb} alt=""/>:<File size={20}/>}<span>{name(path)}</span></div>}
             <p>{tool.group==='Images'?'PNG, JPEG, GIF, WebP, BMP or ICO · first frame only':tool.group==='Data'?'UTF-8 files up to 4 MiB':tool.id==='pdfmerge'?'Unlocked PDFs · merges pages only, excluding bookmarks and forms':tool.group==='PDF'?'Unlocked PDF · pages stay in source order':tool.id==='zip'?'Up to 256 MiB total':tool.id==='file64'?'Up to 3 MB':'Processed on this device'}</p>
-            {multiple && files.map((file,i)=><div key={i} className="flex items-center gap-3 py-1">
+            {multiple && files.map((file,i)=><div key={file} className="flex items-center gap-3 py-1">
                 <span className="truncate flex-1" title={file}>{i+1}. {name(file)}</span>
                 {files.length>1 && <button disabled={busy} onClick={()=>{setFiles(files.filter((_,j)=>j!==i));clear()}}>Remove</button>}
                 {i>0 && <button disabled={busy} onClick={()=>{const next=files.slice();next.splice(i-1,0,...next.splice(i,1));setFiles(next);clear()}}>Move up</button>}

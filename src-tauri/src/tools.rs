@@ -184,14 +184,35 @@ fn execute(id: &str, opt: &str, files: &[String], dest: Option<&str>) -> Result<
             }
         }
         let mut zip = zip::ZipWriter::new(&mut buffer);
+        let mut used_names = HashSet::new();
         for path in files {
-            zip.start_file(
-                Path::new(path)
-                    .file_name()
-                    .ok_or("Invalid filename")?
-                    .to_string_lossy(),
-                zip::write::SimpleFileOptions::default(),
-            )?;
+            let p = Path::new(path);
+            let raw_name = p
+                .file_name()
+                .ok_or("Invalid filename")?
+                .to_string_lossy()
+                .into_owned();
+            let entry_name = if used_names.insert(raw_name.clone()) {
+                raw_name
+            } else {
+                let stem = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| raw_name.clone());
+                let ext = p
+                    .extension()
+                    .map(|e| format!(".{}", e.to_string_lossy()))
+                    .unwrap_or_default();
+                let mut n = 2usize;
+                loop {
+                    let candidate = format!("{stem} ({n}){ext}");
+                    if used_names.insert(candidate.clone()) {
+                        break candidate;
+                    }
+                    n += 1;
+                }
+            };
+            zip.start_file(entry_name, zip::write::SimpleFileOptions::default())?;
             std::io::copy(&mut File::open(path)?, &mut zip)?;
         }
         zip.finish()?;
@@ -305,7 +326,7 @@ fn execute(id: &str, opt: &str, files: &[String], dest: Option<&str>) -> Result<
                     result = format!("{} × {} px\n{:?}", img.width(), img.height(), img.color())
                 }
                 "imgcompress" => {
-                    let q = opt.parse::<u8>()?;
+                    let q = opt.trim().parse::<u8>()?;
                     if !(1..=100).contains(&q) {
                         return Err("Quality must be 1–100".into());
                     }
@@ -370,18 +391,27 @@ fn execute(id: &str, opt: &str, files: &[String], dest: Option<&str>) -> Result<
         result = data_tool(id, &std::fs::read_to_string(&files[0])?)?;
     }
     if let Some(path) = dest {
+        let dest_path = Path::new(path);
+        let dest_canon = std::fs::canonicalize(dest_path).ok();
+        let overwrites_source = files.iter().any(|src| {
+            let src_path = Path::new(src);
+            if src_path == dest_path {
+                return true;
+            }
+            match (&dest_canon, std::fs::canonicalize(src_path).ok()) {
+                (Some(d), Some(s)) => d == &s,
+                _ => false,
+            }
+        });
+        if overwrites_source {
+            return Err("Choose a new filename to preserve the source file".into());
+        }
         let data = if buffer.get_ref().is_empty() {
             result.as_bytes()
         } else {
             buffer.get_ref()
         };
-        let mut out = File::create_new(path).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AlreadyExists {
-                "Choose a new filename to preserve the existing file".into()
-            } else {
-                e.to_string()
-            }
-        })?;
+        let mut out = File::create(dest_path)?;
         out.write_all(data)?;
         return Ok(format!("Saved {} bytes\n{}", data.len(), path));
     }
@@ -475,6 +505,20 @@ mod tests {
         assert_eq!(
             execute("filezip", "", &[path("archive.zip")], None)?,
             "source.png"
+        );
+        // Overwriting an existing non-source output file succeeds
+        execute("imgcompress", " 82 ", &files, Some(&path("imgfit")))?;
+        // Duplicate filenames from different directories are deduplicated in ZIP
+        std::fs::create_dir(dir.path().join("a"))?;
+        std::fs::create_dir(dir.path().join("b"))?;
+        let f1 = dir.path().join("a/notes.txt").display().to_string();
+        let f2 = dir.path().join("b/notes.txt").display().to_string();
+        std::fs::write(&f1, "one")?;
+        std::fs::write(&f2, "two")?;
+        execute("zip", "", &[f1, f2], Some(&path("dupes.zip")))?;
+        assert_eq!(
+            execute("filezip", "", &[path("dupes.zip")], None)?,
+            "notes.txt\nnotes (2).txt"
         );
         assert_eq!(hash, execute("filehash", "", &files, None)?);
         Ok(())

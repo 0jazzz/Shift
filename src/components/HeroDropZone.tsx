@@ -1,14 +1,23 @@
 import { useState, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
-import { Upload } from 'lucide-react'
+import { Upload, Info, X } from 'lucide-react'
 
 interface HeroDropZoneProps {
     onFileDrop?: (files: FileList) => void
     compact?: boolean
 }
 
+const SUPPORTED_GROUPS = [
+    { label: 'Video', formats: 'MP4, MKV, MOV, AVI, WEBM, GIF' },
+    { label: 'Audio', formats: 'MP3, WAV, FLAC, AAC, OGG, M4A' },
+    { label: 'Images', formats: 'PNG, JPG, WEBP, AVIF, BMP, TIFF, ICO, SVG' },
+    { label: 'Documents', formats: 'PDF, DOCX, DOC, TXT, MD, HTML, ODT, RTF, EPUB' },
+    { label: 'Data & Archives', formats: 'JSON, CSV, TSV, YAML, JSONL, ZIP' },
+]
+
 export default function HeroDropZone({ onFileDrop, compact = false }: HeroDropZoneProps) {
     const [isDragging, setIsDragging] = useState(false)
+    const [showFormats, setShowFormats] = useState(false)
     const inputRef = useRef<HTMLInputElement>(null)
     const pickerOpenRef = useRef(false)
 
@@ -131,11 +140,84 @@ export default function HeroDropZone({ onFileDrop, compact = false }: HeroDropZo
                     event.target.value = ''
                 }}
             />
+            <button
+                type="button"
+                aria-label="Supported file formats"
+                title="Supported file formats"
+                onClick={(e) => {
+                    e.stopPropagation()
+                    setShowFormats(true)
+                }}
+                className="absolute top-3 right-3 z-10 p-1.5 rounded-full text-neutral-500 hover:text-neutral-200 hover:bg-[#1e1e1e] transition-none"
+            >
+                <Info className="w-4 h-4" />
+            </button>
+
             <button type="button" className="w-full flex flex-col items-center justify-center py-16 gap-2 font-sans bg-[#111] hover:bg-[#141414]">
                 <Upload size={25} strokeWidth={1.5} className="mb-2 text-blue-300"/>
                 <span className="text-base tracking-tight font-medium">{isDragging ? 'Release to import' : 'Drop files here or browse'}</span>
                 <span className="text-xs text-neutral-400">Choose a file to see what you can do with it</span>
             </button>
+
+            {showFormats && (
+                <dialog
+                    ref={node => { if (node && !node.open) node.showModal() }}
+                    onClose={() => setShowFormats(false)}
+                    onClick={(e) => {
+                        e.stopPropagation()
+                        if (e.target === e.currentTarget) setShowFormats(false)
+                    }}
+                    aria-label="Supported file formats"
+                    className="file-tools custom-scrollbar cursor-default !max-w-[460px] !p-5"
+                >
+                    <header className="pb-3 border-b border-[#242424]">
+                        <h2 className="!text-[14px] !font-medium text-neutral-100">Supported formats</h2>
+                        <button
+                            type="button"
+                            aria-label="Close"
+                            onClick={(e) => {
+                                e.stopPropagation()
+                                setShowFormats(false)
+                            }}
+                        >
+                            <X size={15} />
+                        </button>
+                    </header>
+                    <dl className="divide-y divide-[#1f1f1f] mt-1">
+                        {SUPPORTED_GROUPS.map(group => {
+                            const items = group.formats.split(', ')
+                            return (
+                                <div key={group.label} className="py-3">
+                                    <dt className="text-[11px] font-medium text-neutral-500 mb-1.5">{group.label}</dt>
+                                    <dd className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[12px] text-neutral-200 leading-relaxed">
+                                        {items.map((fmt, idx) => (
+                                            <span key={fmt} className="inline-flex items-center gap-2">
+                                                <span>{fmt}</span>
+                                                {idx < items.length - 1 && (
+                                                    <span className="text-neutral-600 select-none" aria-hidden="true">·</span>
+                                                )}
+                                            </span>
+                                        ))}
+                                    </dd>
+                                </div>
+                            )
+                        })}
+                        <div className="pt-3 pb-1">
+                            <dt className="text-[11px] font-medium text-neutral-500 mb-1.5">Any file</dt>
+                            <dd className="flex flex-wrap items-center gap-x-2 gap-y-1 font-sans text-[12px] text-neutral-300 leading-relaxed">
+                                {['Create ZIP', 'SHA-256 checksum', 'Hex viewer', 'Base64'].map((action, idx, arr) => (
+                                    <span key={action} className="inline-flex items-center gap-2">
+                                        <span>{action}</span>
+                                        {idx < arr.length - 1 && (
+                                            <span className="text-neutral-600 select-none" aria-hidden="true">·</span>
+                                        )}
+                                    </span>
+                                ))}
+                            </dd>
+                        </div>
+                    </dl>
+                </dialog>
+            )}
 
             {/* Animated Border */}
             {isDragging && (
