@@ -326,7 +326,7 @@ export default function SignaturePadModal({
                         type="button"
                         disabled={!canSubmit}
                         onClick={handleConfirm}
-                        className="px-3.5 py-1.5 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-xs font-medium text-white"
+                        className="px-3.5 py-1.5 rounded shift-action disabled:opacity-40 text-xs font-medium"
                     >
                         Use signature
                     </button>

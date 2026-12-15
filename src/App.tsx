@@ -703,9 +703,7 @@ function App() {
                             disabled={!canConvert || (isConverting && !isPaused)}
                             className={`h-full flex-1 rounded-md font-semibold text-xs tracking-wider uppercase flex items-center justify-center gap-2 transition-all relative overflow-hidden ${
                                 queueStats.configured > 0 || isConverting
-                                    ? tasks.length > 1 && isConverting
-                                        ? 'bg-[#0d1322] text-white border border-blue-500/40'
-                                        : 'bg-blue-600 hover:bg-blue-500 text-white border border-blue-400/30 shadow-[0_0_20px_rgba(37,99,235,0.2)]'
+                                    ? 'shift-action'
                                     : 'bg-[#111] text-neutral-500 cursor-not-allowed'
                             }`}
                         >
@@ -713,7 +711,7 @@ function App() {
                                 <>
                                     {tasks.length > 1 && !isPaused && (
                                         <div
-                                            className="absolute inset-y-0 left-0 bg-blue-600/80 transition-[width] duration-100 ease-linear"
+                                            className="absolute inset-y-0 left-0 bg-blue-500/15 transition-[width] duration-100 ease-linear"
                                             style={{ width: `${overallProgress}%` }}
                                         />
                                     )}

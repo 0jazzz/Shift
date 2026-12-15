@@ -607,7 +607,7 @@ export default function ImageEditorModal({
                             type="button"
                             onClick={handleSave}
                             disabled={!natural || busy}
-                            className="px-3.5 py-1.5 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-45 text-white font-medium text-xs flex items-center gap-1.5"
+                            className="px-3.5 py-1.5 rounded shift-action disabled:opacity-45 font-medium text-xs flex items-center gap-1.5"
                         >
                             {busy ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
                             <span>{busy ? 'Saving…' : 'Save as…'}</span>

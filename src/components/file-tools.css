@@ -64,7 +64,6 @@
 .file-tools pre {white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font-size:12px;max-height:210px;overflow:auto}
 .tool-actions,.tool-reveal {display:flex;align-items:center;gap:8px;margin:20px 0 12px}
 .tool-actions button {border-radius:6px;padding:8px 14px;background:#292929;font-weight:500}
-.tool-actions button:last-child {background:#dfebff;color:#121820}
 .tool-actions button:hover {filter:brightness(.9)}
 .file-tools button:disabled {opacity:.45;cursor:default}
 .file-tools [role=alert] {color:#ffaaa0;overflow-wrap:anywhere}

@@ -2718,7 +2718,7 @@ export default function PdfStudio({
                         type="button"
                         onClick={() => void handleExport()}
                         disabled={!primarySource || exporting}
-                        className="h-7 px-3 rounded bg-blue-600 hover:bg-blue-500 disabled:bg-[#1a1a1a] disabled:text-neutral-500 text-white text-xs font-medium flex items-center gap-1.5 transition-none"
+                        className="h-7 px-3 rounded shift-action disabled:bg-[#1a1a1a] disabled:text-neutral-500 text-xs font-medium flex items-center gap-1.5 transition-none"
                     >
                         {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
                         <span>{exporting ? 'Exporting…' : 'Export PDF'}</span>
@@ -2887,7 +2887,7 @@ export default function PdfStudio({
                                             }}
                                             className={`px-2 py-1 rounded text-[11px] font-mono transition-none ${
                                                 activePattern === pat.id
-                                                    ? 'bg-blue-500/20 text-blue-300'
+                                                    ? 'shift-action'
                                                     : 'bg-[#161616] hover:bg-[#1f1f1f] text-neutral-400 hover:text-neutral-200'
                                             }`}
                                         >
@@ -3643,7 +3643,7 @@ export default function PdfStudio({
                                     <button
                                         type="button"
                                         onClick={() => setWatermark(w => ({ ...w, enabled: !w.enabled }))}
-                                        className={`w-9 h-5 rounded-full relative ${watermark.enabled ? 'bg-blue-600' : 'bg-[#242424]'}`}
+                                        className={`w-9 h-5 rounded-full relative ${watermark.enabled ? 'shift-action [&>span]:bg-blue-300' : 'bg-[#242424]'}`}
                                     >
                                         <span
                                             className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform duration-150 ${
@@ -3696,7 +3696,7 @@ export default function PdfStudio({
                                     <button
                                         type="button"
                                         onClick={() => setPageNumbers(p => ({ ...p, enabled: !p.enabled }))}
-                                        className={`w-9 h-5 rounded-full relative ${pageNumbers.enabled ? 'bg-blue-600' : 'bg-[#242424]'}`}
+                                        className={`w-9 h-5 rounded-full relative ${pageNumbers.enabled ? 'shift-action [&>span]:bg-blue-300' : 'bg-[#242424]'}`}
                                     >
                                         <span
                                             className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform duration-150 ${
@@ -3810,7 +3810,7 @@ export default function PdfStudio({
                                     <button
                                         type="button"
                                         onClick={() => setProtect(p => ({ ...p, stripMetadata: !p.stripMetadata }))}
-                                        className={`w-9 h-5 rounded-full relative shrink-0 ${protect.stripMetadata ? 'bg-blue-600' : 'bg-[#242424]'}`}
+                                        className={`w-9 h-5 rounded-full relative shrink-0 ${protect.stripMetadata ? 'shift-action [&>span]:bg-blue-300' : 'bg-[#242424]'}`}
                                     >
                                         <span
                                             className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform duration-150 ${
@@ -3828,7 +3828,7 @@ export default function PdfStudio({
                                     <button
                                         type="button"
                                         onClick={() => setProtect(p => ({ ...p, flattenAll: !p.flattenAll }))}
-                                        className={`w-9 h-5 rounded-full relative shrink-0 ${protect.flattenAll ? 'bg-blue-600' : 'bg-[#242424]'}`}
+                                        className={`w-9 h-5 rounded-full relative shrink-0 ${protect.flattenAll ? 'shift-action [&>span]:bg-blue-300' : 'bg-[#242424]'}`}
                                     >
                                         <span
                                             className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform duration-150 ${

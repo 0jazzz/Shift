@@ -1,6 +1,6 @@
-import { memo, useState, useEffect, useMemo, useCallback } from 'react'
+import { memo, useRef, useState, useEffect, useMemo, useCallback } from 'react'
 import { describeTag } from './metadataGuide'
-import { X, Save, Disc, Loader2, ChevronDown } from 'lucide-react'
+import { X, Save, RotateCcw, Disc, Loader2, ChevronDown } from 'lucide-react'
 import { useAppStore } from '../store/appStore'
 
 interface FileMetadata {
@@ -100,7 +100,7 @@ const AdvancedInput = memo(function AdvancedInput({
                     <button
                         type="button"
                         onClick={() => onFieldChange(field, original)}
-                        className="text-[10px] font-mono text-blue-400 hover:text-blue-300 bg-blue-500/15 px-1.5 py-0.5 rounded transition-none"
+                        className="text-[10px] font-mono shift-action px-1.5 py-0.5 rounded transition-none"
                     >
                         RESET
                     </button>
@@ -169,11 +169,39 @@ export default function MetadataModal() {
     const [collapsedResults, setCollapsedResults] = useState<Record<string, boolean>>({})
     const [editingValue, setEditingValue] = useState<string | null>(null)
 
-    const handleClose = useCallback(() => setEditingTask(null), [setEditingTask])
+    const confirmation = useRef<HTMLDialogElement>(null)
+    const dirty = useMemo(() => {
+        const keys = new Set([...Object.keys(initialMetadata), ...Object.keys(metadata)])
+        return [...keys].some(key => (initialMetadata[key] ?? '') !== (metadata[key] ?? '')
+            || (key in initialMetadata && !(key in metadata))
+            || (key.startsWith('NEW_TAG_') && !(key in initialMetadata) && key in metadata))
+    }, [metadata, initialMetadata])
+
+    const revert = () => {
+        setMetadata({ ...initialMetadata })
+        setTagSearch('')
+        setCollapsedResults({})
+        setEditingValue(null)
+    }
+
+    const handleClose = useCallback(() => {
+        if (isSaving || confirmation.current?.open) return
+        if (dirty) confirmation.current?.showModal()
+        else setEditingTask(null)
+    }, [dirty, isSaving, setEditingTask])
 
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
+            if (event.key === 'Escape' && !confirmation.current?.open) {
+                if (event.target instanceof HTMLInputElement && event.target.hasAttribute('data-tag-key')) {
+                    const input = event.target
+                    if (input.value.trim() !== input.defaultValue) {
+                        event.preventDefault()
+                        input.blur()
+                        confirmation.current?.showModal()
+                        return
+                    }
+                }
                 event.preventDefault()
                 handleClose()
             }
@@ -219,7 +247,7 @@ export default function MetadataModal() {
             })
 
         return () => { mounted = false }
-    }, [task])
+    }, [task?.id, task?.file.path, task?.metadata])
 
     const handleChange = useCallback((key: string, value: string) => {
         setMetadata(prev => ({ ...prev, [key]: value }))
@@ -271,12 +299,17 @@ export default function MetadataModal() {
                 }
             }
         })
+        if (metadata.__strip_all !== 'true') {
+            for (const key of Object.keys(initialMetadata)) {
+                if (!(key in metadata) && !isReadOnlyKey(key) && key !== '__strip_all') clean[key] = ''
+            }
+        }
         return clean
     }
 
     const logChanges = (newMetadata: Record<string, string>) => {
         const changes: string[] = []
-        const allKeys = new Set([...Object.keys(initialMetadata), ...Object.keys(newMetadata)])
+        const allKeys = Object.keys(newMetadata)
 
         allKeys.forEach(key => {
             const oldVal = initialMetadata[key]
@@ -309,7 +342,7 @@ export default function MetadataModal() {
             if (!result?.success) throw new Error(result?.error || 'Metadata could not be saved')
             addLog(`METADATA: Updated original file ${task.file.name}`)
             updateTask(task.id, { metadata: cleanMetadata })
-            handleClose()
+            setEditingTask(null)
         } catch (error: unknown) {
             const message = error instanceof Error ? error.message : 'Metadata could not be saved'
             setMetadataError(message)
@@ -325,7 +358,7 @@ export default function MetadataModal() {
         logChanges(cleanMetadata)
         updateTask(task.id, { metadata: cleanMetadata })
         addLog(`METADATA: Staged changes for conversion of ${task.file.name}`)
-        handleClose()
+        setEditingTask(null)
     }
 
     const fileCategory = getFileCategory(task.file.path || task.file.name)
@@ -420,6 +453,7 @@ export default function MetadataModal() {
                     <div className="flex items-center gap-2 shrink-0">
                         <button
                             type="button"
+                            disabled={isLoading || isSaving}
                             onClick={handleStripAllMetadata}
                             title="Clear all editable metadata tags (Privacy Clean)"
                             className={`px-2 py-1 rounded text-[10px] transition-none ${
@@ -443,6 +477,7 @@ export default function MetadataModal() {
 
                 {/* Scrollable Content */}
                 <div
+                    inert={isSaving}
                     className="p-5 overflow-y-auto overflow-x-hidden custom-scrollbar flex-1 min-h-0 space-y-6 overscroll-contain"
                 >
                     {metadataError && (
@@ -632,7 +667,7 @@ export default function MetadataModal() {
                                         <button
                                             type="button"
                                             onClick={handleAddTag}
-                                            className="text-[10px] font-semibold text-blue-300 bg-blue-500/15 hover:bg-blue-500/25 px-2.5 py-1 rounded transition-none"
+                                            className="text-[10px] font-semibold shift-action px-2.5 py-1 rounded transition-none"
                                         >
                                             + ADD TAG
                                         </button>
@@ -689,7 +724,7 @@ export default function MetadataModal() {
                                                                     </div>
                                                                 ) : (
                                                                     <div className="mt-1.5 flex items-center gap-2 font-mono text-[11px]">
-                                                                        <input aria-label={entry.label + ' tag name'} defaultValue={entry.key}
+                                                                        <input data-tag-key aria-label={entry.label + ' tag name'} defaultValue={entry.key}
                                                                             onBlur={e => {
                                                                                 const name = e.currentTarget.value.trim()
                                                                                 if (!name || name in metadata || isReadOnlyKey(name)) e.currentTarget.value = entry.key
@@ -720,8 +755,31 @@ export default function MetadataModal() {
                     )}
                 </div>
 
+                <dialog ref={confirmation} aria-labelledby="metadata-confirm-title"
+                    className="m-auto w-[min(92vw,410px)] rounded-xl bg-[#161616] p-5 text-neutral-200 backdrop:bg-black/65">
+                    <h2 id="metadata-confirm-title" className="font-semibold">Save metadata changes?</h2>
+                    <p className="mt-2 mb-5 text-sm text-neutral-400 break-words">
+                        Save to {task.file.name} or keep the changes for conversion only.
+                    </p>
+                    <div className="grid grid-cols-2 gap-2 text-xs font-medium">
+                        <button type="button" className="rounded-md py-2.5 bg-[#252525] hover:bg-[#303030]"
+                            onClick={() => confirmation.current?.close()}>Keep editing</button>
+                        <button type="button" className="rounded-md py-2.5 text-red-300 hover:bg-red-500/10"
+                            onClick={() => setEditingTask(null)}>Discard changes</button>
+                        <button type="button" className="rounded-md py-2.5 bg-[#252525] hover:bg-[#303030]"
+                            onClick={() => { confirmation.current?.close(); void handleSaveToOriginal() }}>Save to original</button>
+                        <button type="button" className="shift-action rounded-md py-2.5"
+                            onClick={handleApplyForConversion}>Stage for conversion</button>
+                    </div>
+                </dialog>
+
                 {/* Footer Actions */}
                 <div className="px-5 py-3.5 bg-[#121212] flex items-center justify-between gap-3 font-mono">
+                    <button type="button" onClick={revert} disabled={!dirty || isSaving || isLoading}
+                        title="Restore the values from when you opened this editor"
+                        className="h-10 px-2 flex items-center gap-1.5 rounded-md text-xs text-neutral-300 enabled:hover:bg-[#242424] disabled:opacity-40">
+                        <RotateCcw size={14} /> Revert to default
+                    </button>
                     <button
                         type="button"
                         onClick={handleSaveToOriginal}
@@ -736,7 +794,7 @@ export default function MetadataModal() {
                         type="button"
                         onClick={handleApplyForConversion}
                         disabled={isSaving || isLoading}
-                        className="flex-[1.4] h-10 flex items-center justify-center gap-2 rounded-md bg-blue-600 hover:bg-blue-500 text-white transition-none text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="flex-[1.4] h-10 flex items-center justify-center gap-2 rounded-md shift-action transition-none text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                         <Disc className="w-3.5 h-3.5" />
                         <span>APPLY & STAGE FOR CONVERT</span>

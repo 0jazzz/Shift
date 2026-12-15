@@ -187,9 +187,7 @@ export default function SmartDropdown({
                         ? 'bg-[#141414] text-neutral-600 cursor-not-allowed'
                         : selectedMeta
                             ? `${selectedMeta.triggerActive} font-mono`
-                            : open
-                                ? 'bg-blue-500/20 text-blue-200 font-sans'
-                                : 'bg-blue-500/15 hover:bg-blue-500/20 text-blue-300 font-sans'
+                            : 'shift-action font-sans'
                 }`}
             >
                 <span className={`truncate leading-none ${selectedMeta ? 'font-semibold tracking-wider text-neutral-300' : 'font-medium'}`}>

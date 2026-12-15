@@ -314,8 +314,8 @@ export default function FirstRunModal({ missingDeps, onDismiss }: FirstRunModalP
                                     disabled={isDownloading}
                                     className={`px-4 py-2 rounded text-xs font-medium flex items-center gap-2 transition-none ${
                                         isDownloading
-                                            ? 'bg-blue-500/20 text-blue-400 cursor-wait'
-                                            : 'bg-blue-600 text-white hover:bg-blue-500'
+                                            ? 'shift-action cursor-wait'
+                                            : 'shift-action'
                                     }`}
                                 >
                                     {isDownloading ? (

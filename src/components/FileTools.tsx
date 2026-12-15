@@ -55,7 +55,7 @@ export function FileActions({path}:{path:string}) {
         {isPdf && (
             <button
                 onClick={openPdfStudio}
-                className="!bg-blue-500/15 hover:!bg-blue-500/25 !text-blue-300 font-medium"
+                className="shift-action font-medium"
             >
                 <FilePenLine size={13} className="!text-blue-300" />
                 Open Editor
