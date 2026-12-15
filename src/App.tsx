@@ -550,18 +550,33 @@ function App() {
 
     const canConvert = queueStats.configured > 0 && (!isConverting || isPaused)
 
-    const activePdfName = pdfStudioPath ? (pdfStudioPath.split(/[\\/]/).pop() || pdfStudioPath) : null
-
     return (
         <div className="h-full min-h-0 bg-black text-white flex flex-col select-none overflow-hidden font-sans">
-            <Header activeDocument={activePdfName} />
+            <Header />
 
-            {pdfStudioPath ? (
-                <Suspense fallback={null}>
-                    <PdfStudio path={pdfStudioPath} onBack={() => setPdfStudioPath(null)} />
-                </Suspense>
-            ) : (
-            <div className={`app-workspace ${tasks.length ? 'has-queue' : ''}`}>
+            <AnimatePresence mode="wait" initial={false}>
+                {pdfStudioPath ? (
+                    <motion.div
+                        key="pdf-studio-view"
+                        initial={{ opacity: 0, scale: 0.985 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.985 }}
+                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                        className="flex-1 min-h-0 flex flex-col overflow-hidden"
+                    >
+                        <Suspense fallback={null}>
+                            <PdfStudio path={pdfStudioPath} onBack={() => setPdfStudioPath(null)} />
+                        </Suspense>
+                    </motion.div>
+                ) : (
+                    <motion.div
+                        key="queue-workspace-view"
+                        initial={{ opacity: 0, scale: 0.99 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.99 }}
+                        transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                        className={`app-workspace ${tasks.length ? 'has-queue' : ''}`}
+                    >
                 <HeroDropZone onFileDrop={handleFileDrop} compact={tasks.length > 0} />
                 <FileTools />
 
@@ -772,8 +787,9 @@ function App() {
                         </motion.div>
                     )}
                 </AnimatePresence>
-            </div>
-            )}
+                    </motion.div>
+                )}
+            </AnimatePresence>
 
             <SettingsDrawer
                 onReplayOnboarding={replayOnboarding}

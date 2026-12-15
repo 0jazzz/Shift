@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { open, save } from '@tauri-apps/plugin-dialog'
+import { AnimatePresence, motion } from 'framer-motion'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import {
@@ -60,6 +61,12 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 const PEN_COLORS = ['#111111', '#dc2626', '#2563eb', '#16a34a']
 const HIGHLIGHT_COLORS = ['#facc15', '#4ade80', '#f472b6', '#38bdf8']
+const EMPTY_TEXT: TextItemBox[] = []
+const EMPTY_MATCHES: SearchMatch[] = []
+const EMPTY_REDACTIONS: RedactionBox[] = []
+const EMPTY_STROKES: StrokeItem[] = []
+const EMPTY_NOTES: TextNoteItem[] = []
+const EMPTY_SIGS: SignatureItem[] = []
 
 function formatBytes(bytes: number) {
     if (bytes < 1024) return `${bytes} B`
@@ -71,56 +78,114 @@ function fileNameFromPath(path: string) {
     return path.split(/[\\/]/).pop() || path
 }
 
-async function loadPdfSource(path: string, sourceId: string): Promise<{
-    source: PdfSourceDoc
-    textBoxes: TextItemBox[]
-}> {
-    const raw = await invoke<ArrayBuffer | number[]>('read_pdf_preview', { path })
-    const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw)
-    // Pass a copy to pdf.js because pdf.js transfers/detaches the underlying ArrayBuffer
-    const loadingTask = pdfjsLib.getDocument({ data: bytes.slice() })
-    const pdfjsDoc = await loadingTask.promise
+/** Right-anchored filename next to page counter; expands cleanly leftward on hover if truncated. */
+function StudioFileName({ text }: { text: string }) {
+    const [hovered, setHovered] = useState(false)
+    const [truncated, setTruncated] = useState(false)
+    const textRef = useRef<HTMLSpanElement>(null)
 
-    const textBoxes: TextItemBox[] = []
-    for (let p = 1; p <= pdfjsDoc.numPages; p++) {
-        const page = await pdfjsDoc.getPage(p)
-        const viewport = page.getViewport({ scale: 1 })
-        const content = await page.getTextContent()
-        for (const item of content.items) {
-            if (!('str' in item) || !item.str.trim()) continue
-            const tx = pdfjsLib.Util.transform(viewport.transform, item.transform)
-            const fontHeight = Math.hypot(tx[2], tx[3]) || Math.abs(item.height) || 12
-            const width = (item.width || 0) * viewport.scale
-            const x = tx[4]
-            const y = tx[5] - fontHeight
-            if (viewport.width > 0 && viewport.height > 0 && width > 0) {
-                textBoxes.push({
-                    sourceId,
-                    originalPage: p,
-                    text: item.str,
-                    x: Math.max(0, x / viewport.width),
-                    y: Math.max(0, y / viewport.height),
-                    w: Math.min(1, width / viewport.width),
-                    h: Math.min(1, (fontHeight * 1.18) / viewport.height),
-                })
-            }
+    const onEnter = () => {
+        if (textRef.current) {
+            setTruncated(textRef.current.scrollWidth > textRef.current.clientWidth + 1)
         }
+        setHovered(true)
     }
 
+    const showExpanded = hovered && truncated
+
+    return (
+        <div
+            className="relative max-w-[200px] h-7 flex items-center justify-end"
+            onMouseEnter={onEnter}
+            onMouseLeave={() => setHovered(false)}
+        >
+            <span
+                ref={textRef}
+                className={`block truncate text-xs font-medium text-neutral-300 transition-opacity duration-150 ${
+                    showExpanded ? 'opacity-0' : 'opacity-100'
+                }`}
+            >
+                {text}
+            </span>
+            <div
+                className={`absolute right-0 top-0 h-full flex items-center z-40 whitespace-nowrap bg-[#101010] pl-3 transition-opacity duration-150 ${
+                    showExpanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                }`}
+            >
+                <span className="text-xs font-medium text-neutral-100">{text}</span>
+            </div>
+        </div>
+    )
+}
+
+/** Opens the PDF immediately so page 1 paints in milliseconds without waiting for text indexing. */
+async function openPdfSource(path: string, sourceId: string): Promise<PdfSourceDoc> {
+    const raw = await invoke<ArrayBuffer | number[]>('read_pdf_preview', { path })
+    const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw)
+    const loadingTask = pdfjsLib.getDocument({ data: bytes.slice() })
+    const pdfjsDoc = await loadingTask.promise
     return {
-        source: {
-            id: sourceId,
-            path,
-            name: fileNameFromPath(path),
-            bytes,
-            pdfjsDoc,
-            loadingTask,
-        },
-        textBoxes,
+        id: sourceId,
+        path,
+        name: fileNameFromPath(path),
+        bytes,
+        pdfjsDoc,
+        loadingTask,
     }
 }
 
-function PageThumbnail({
+/** Progressively extracts text bounding boxes in the background so UI stays 100% responsive. */
+async function indexPdfTextProgressive(
+    source: PdfSourceDoc,
+    onBatch: (items: TextItemBox[]) => void,
+    isCancelled: () => boolean,
+) {
+    const total = source.pdfjsDoc.numPages
+    const batchSize = 4
+    let batch: TextItemBox[] = []
+
+    for (let p = 1; p <= total; p++) {
+        if (isCancelled()) return
+        try {
+            const page = await source.pdfjsDoc.getPage(p)
+            if (isCancelled()) return
+            const viewport = page.getViewport({ scale: 1 })
+            const content = await page.getTextContent()
+            for (const item of content.items) {
+                if (!('str' in item) || !item.str.trim()) continue
+                const tx = pdfjsLib.Util.transform(viewport.transform, item.transform)
+                const fontHeight = Math.hypot(tx[2], tx[3]) || Math.abs(item.height) || 12
+                const width = (item.width || 0) * viewport.scale
+                const x = tx[4]
+                const y = tx[5] - fontHeight
+                if (viewport.width > 0 && viewport.height > 0 && width > 0) {
+                    batch.push({
+                        sourceId: source.id,
+                        originalPage: p,
+                        text: item.str,
+                        x: Math.max(0, x / viewport.width),
+                        y: Math.max(0, y / viewport.height),
+                        w: Math.min(1, width / viewport.width),
+                        h: Math.min(1, (fontHeight * 1.18) / viewport.height),
+                    })
+                }
+            }
+        } catch {
+            // Skip unreadable page text without failing the document
+        }
+
+        if (p % batchSize === 0 || p === total) {
+            if (batch.length > 0 && !isCancelled()) {
+                onBatch(batch)
+                batch = []
+            }
+            // Yield back to the compositor between batches
+            await new Promise(resolve => setTimeout(resolve, 0))
+        }
+    }
+}
+
+const PageThumbnail = memo(function PageThumbnail({
     doc,
     pageItem,
     displayIndex,
@@ -159,9 +224,24 @@ function PageThumbnail({
     onMoveDown: () => void
     onDelete: () => void
 }) {
+    const cardRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
+    const [visible, setVisible] = useState(displayIndex < 10)
 
     useEffect(() => {
+        if (visible || !cardRef.current) return
+        const observer = new IntersectionObserver(
+            entries => {
+                if (entries[0]?.isIntersecting) setVisible(true)
+            },
+            { rootMargin: '260px 0px' },
+        )
+        observer.observe(cardRef.current)
+        return () => observer.disconnect()
+    }, [visible])
+
+    useEffect(() => {
+        if (!visible) return
         let cancelled = false
         let renderTask: pdfjsLib.RenderTask | null = null
 
@@ -197,14 +277,15 @@ function PageThumbnail({
             cancelled = true
             try { renderTask?.cancel() } catch { /* ignore */ }
         }
-    }, [doc, pageItem.originalPage, pageItem.rotation])
+    }, [doc, pageItem.originalPage, pageItem.rotation, visible])
 
     return (
         <div
+            ref={cardRef}
             data-page-idx={displayIndex}
             onClick={onSelect}
             onPointerDown={organizeMode ? onPointerDownReorder : undefined}
-            className={`group relative flex flex-col items-center p-2 rounded-lg transition-none ${
+            className={`group relative flex flex-col items-center p-2 rounded-lg transition-colors duration-100 ${
                 organizeMode ? 'cursor-grab active:cursor-grabbing touch-none' : 'cursor-pointer'
             } ${
                 isDragging
@@ -286,9 +367,9 @@ function PageThumbnail({
             </div>
         </div>
     )
-}
+})
 
-function PdfPageCanvas({
+const PdfPageCanvas = memo(function PdfPageCanvas({
     doc,
     pageItem,
     displayIndex,
@@ -850,7 +931,7 @@ function PdfPageCanvas({
             )}
         </div>
     )
-}
+})
 
 export default function PdfStudio({
     path,
@@ -953,7 +1034,7 @@ export default function PdfStudio({
         setExportNotice(null)
 
         const run = async () => {
-            const { source, textBoxes } = await loadPdfSource(path, 'primary')
+            const source = await openPdfSource(path, 'primary')
             if (cancelled) {
                 void source.loadingTask.destroy()
                 return
@@ -969,8 +1050,13 @@ export default function PdfStudio({
                     rotation: 0,
                 })),
             )
-            setTextIndex(textBoxes)
+            // Unblock first paint immediately — index text in the background
             setLoading(false)
+            void indexPdfTextProgressive(
+                source,
+                batch => setTextIndex(prev => [...prev, ...batch]),
+                () => cancelled,
+            )
         }
 
         void run().catch(err => {
@@ -1198,11 +1284,10 @@ export default function PdfStudio({
             const paths = Array.isArray(picked) ? picked : [picked]
             const nextMap = new Map(sourcesRef.current)
             const appendedPages: PageItem[] = []
-            const appendedText: TextItemBox[] = []
 
             for (const p of paths) {
                 const sid = `src-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-                const { source, textBoxes } = await loadPdfSource(p, sid)
+                const source = await openPdfSource(p, sid)
                 nextMap.set(sid, source)
                 for (let i = 1; i <= source.pdfjsDoc.numPages; i++) {
                     appendedPages.push({
@@ -1212,13 +1297,16 @@ export default function PdfStudio({
                         rotation: 0,
                     })
                 }
-                appendedText.push(...textBoxes)
+                void indexPdfTextProgressive(
+                    source,
+                    batch => setTextIndex(prev => [...prev, ...batch]),
+                    () => !sourcesRef.current.has(sid),
+                )
             }
 
             sourcesRef.current = nextMap
             setSources(nextMap)
             setPages(prev => [...prev, ...appendedPages])
-            setTextIndex(prev => [...prev, ...appendedText])
         } catch (err) {
             setExportNotice({ type: 'err', message: String(err) })
         } finally {
@@ -1447,6 +1535,68 @@ export default function PdfStudio({
         return map
     }, [redactions])
 
+    // Pre-grouped maps so React.memo skips re-rendering untouched pages
+    const textBySourcePage = useMemo(() => {
+        const map = new Map<string, TextItemBox[]>()
+        for (const item of textIndex) {
+            const k = `${item.sourceId}:${item.originalPage}`
+            const arr = map.get(k)
+            if (arr) arr.push(item)
+            else map.set(k, [item])
+        }
+        return map
+    }, [textIndex])
+
+    const matchesByPageKey = useMemo(() => {
+        const map = new Map<string, SearchMatch[]>()
+        for (const m of searchMatches) {
+            const arr = map.get(m.pageKey)
+            if (arr) arr.push(m)
+            else map.set(m.pageKey, [m])
+        }
+        return map
+    }, [searchMatches])
+
+    const redactionsByPageKey = useMemo(() => {
+        const map = new Map<string, RedactionBox[]>()
+        for (const r of redactions) {
+            const arr = map.get(r.pageKey)
+            if (arr) arr.push(r)
+            else map.set(r.pageKey, [r])
+        }
+        return map
+    }, [redactions])
+
+    const strokesByPageKey = useMemo(() => {
+        const map = new Map<string, StrokeItem[]>()
+        for (const s of strokes) {
+            const arr = map.get(s.pageKey)
+            if (arr) arr.push(s)
+            else map.set(s.pageKey, [s])
+        }
+        return map
+    }, [strokes])
+
+    const notesByPageKey = useMemo(() => {
+        const map = new Map<string, TextNoteItem[]>()
+        for (const n of textNotes) {
+            const arr = map.get(n.pageKey)
+            if (arr) arr.push(n)
+            else map.set(n.pageKey, [n])
+        }
+        return map
+    }, [textNotes])
+
+    const sigsByPageKey = useMemo(() => {
+        const map = new Map<string, SignatureItem[]>()
+        for (const s of signatures) {
+            const arr = map.get(s.pageKey)
+            if (arr) arr.push(s)
+            else map.set(s.pageKey, [s])
+        }
+        return map
+    }, [signatures])
+
     const organizeModified =
         primarySource !== null &&
         (pages.length !== primarySource.pdfjsDoc.numPages ||
@@ -1461,7 +1611,7 @@ export default function PdfStudio({
                     <button
                         type="button"
                         onClick={onBack}
-                        className="h-7 px-2.5 rounded bg-[#181818] hover:bg-[#242424] text-neutral-300 hover:text-white text-xs flex items-center gap-1.5 shrink-0 transition-none"
+                        className="h-7 px-2.5 rounded bg-[#181818] hover:bg-[#242424] active:scale-[0.97] text-neutral-300 hover:text-white text-xs flex items-center gap-1.5 shrink-0 transition-transform duration-100"
                     >
                         <ArrowLeft size={13} />
                         <span>Queue</span>
@@ -1483,51 +1633,67 @@ export default function PdfStudio({
                                     key={tab.id}
                                     type="button"
                                     onClick={() => setMode(tab.id)}
-                                    className={`h-7 px-3 rounded text-xs flex items-center gap-1.5 transition-none ${
+                                    className={`relative h-7 px-3 rounded text-xs flex items-center gap-1.5 transition-colors duration-100 ${
                                         active
-                                            ? 'bg-[#262626] text-white font-medium'
+                                            ? 'text-white font-medium'
                                             : 'text-neutral-400 hover:text-neutral-200'
                                     }`}
                                 >
-                                    <Icon size={13} />
-                                    <span>{tab.label}</span>
+                                    {active && (
+                                        <motion.span
+                                            layoutId="pdf-studio-mode-pill"
+                                            transition={{ type: 'spring', stiffness: 520, damping: 38, mass: 0.7 }}
+                                            className="absolute inset-0 rounded bg-[#262626]"
+                                        />
+                                    )}
+                                    <Icon size={13} className="relative z-10" />
+                                    <span className="relative z-10">{tab.label}</span>
                                 </button>
                             )
                         })}
                     </div>
                 </div>
 
-                {/* Right: Status Toast + Page Counter + Zoom + Export */}
+                {/* Right: Status Toast + File Name + Page Counter + Zoom + Export */}
                 <div className="flex items-center gap-2.5 shrink-0">
-                    {exportNotice && (
-                        <div
-                            className={`flex items-center gap-2 px-2.5 py-1 rounded text-[11px] ${
-                                exportNotice.type === 'ok'
-                                    ? 'bg-emerald-500/15 text-emerald-300'
-                                    : 'bg-red-500/15 text-red-300'
-                            }`}
-                        >
-                            {exportNotice.type === 'ok' && <Check size={12} />}
-                            <span className="max-w-[200px] truncate">{exportNotice.message}</span>
-                            {exportNotice.path && (
-                                <button
-                                    type="button"
-                                    onClick={() => window.electron.send('toMain', { type: 'openFile', path: exportNotice.path! })}
-                                    className="underline text-emerald-200 hover:text-white"
-                                >
-                                    Show
+                    <AnimatePresence>
+                        {exportNotice && (
+                            <motion.div
+                                initial={{ opacity: 0, x: 8, scale: 0.96 }}
+                                animate={{ opacity: 1, x: 0, scale: 1 }}
+                                exit={{ opacity: 0, x: 8, scale: 0.96 }}
+                                transition={{ duration: 0.14 }}
+                                className={`flex items-center gap-2 px-2.5 py-1 rounded text-[11px] ${
+                                    exportNotice.type === 'ok'
+                                        ? 'bg-emerald-500/15 text-emerald-300'
+                                        : 'bg-red-500/15 text-red-300'
+                                }`}
+                            >
+                                {exportNotice.type === 'ok' && <Check size={12} />}
+                                <span className="max-w-[180px] truncate">{exportNotice.message}</span>
+                                {exportNotice.path && (
+                                    <button
+                                        type="button"
+                                        onClick={() => window.electron.send('toMain', { type: 'openFile', path: exportNotice.path! })}
+                                        className="underline text-emerald-200 hover:text-white"
+                                    >
+                                        Show
+                                    </button>
+                                )}
+                                <button type="button" onClick={() => setExportNotice(null)} className="opacity-70 hover:opacity-100">
+                                    <X size={11} />
                                 </button>
-                            )}
-                            <button type="button" onClick={() => setExportNotice(null)} className="opacity-70 hover:opacity-100">
-                                <X size={11} />
-                            </button>
-                        </div>
-                    )}
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
 
                     {primarySource && (
-                        <span className="text-[11px] font-mono text-neutral-500 tabular-nums shrink-0">
-                            {activeIndex + 1} / {pages.length}
-                        </span>
+                        <>
+                            <StudioFileName text={primarySource.name} />
+                            <span className="text-[11px] font-mono text-neutral-500 tabular-nums shrink-0">
+                                {activeIndex + 1} / {pages.length}
+                            </span>
+                        </>
                     )}
 
                     <div className="hidden sm:flex items-center gap-0.5 bg-[#161616] rounded p-0.5 font-mono text-[11px]">
@@ -1643,14 +1809,12 @@ export default function PdfStudio({
                                     textNoteDraft={textNoteDraft}
                                     textNoteSize={textNoteSize}
                                     solidPreview={solidPreview}
-                                    textItems={textIndex.filter(
-                                        t => t.sourceId === pageItem.sourceId && t.originalPage === pageItem.originalPage,
-                                    )}
-                                    matches={searchMatches.filter(m => m.pageKey === pageItem.key)}
-                                    redactions={redactions.filter(r => r.pageKey === pageItem.key)}
-                                    strokes={strokes.filter(s => s.pageKey === pageItem.key)}
-                                    textNotes={textNotes.filter(n => n.pageKey === pageItem.key)}
-                                    signatures={signatures.filter(s => s.pageKey === pageItem.key)}
+                                    textItems={textBySourcePage.get(`${pageItem.sourceId}:${pageItem.originalPage}`) ?? EMPTY_TEXT}
+                                    matches={matchesByPageKey.get(pageItem.key) ?? EMPTY_MATCHES}
+                                    redactions={redactionsByPageKey.get(pageItem.key) ?? EMPTY_REDACTIONS}
+                                    strokes={strokesByPageKey.get(pageItem.key) ?? EMPTY_STROKES}
+                                    textNotes={notesByPageKey.get(pageItem.key) ?? EMPTY_NOTES}
+                                    signatures={sigsByPageKey.get(pageItem.key) ?? EMPTY_SIGS}
                                     watermark={watermark}
                                     pageNumbers={pageNumbers}
                                     onAddMatchRedaction={addRedactionFromMatch}
@@ -1670,7 +1834,16 @@ export default function PdfStudio({
                 </main>
 
                 {/* Right Pane: Contextual Tool Inspector */}
-                <aside className="w-72 shrink-0 bg-[#0e0e0e] overflow-y-auto custom-scrollbar p-4 flex flex-col gap-4">
+                <aside className="w-72 shrink-0 bg-[#0e0e0e] overflow-y-auto custom-scrollbar p-4 flex flex-col">
+                    <AnimatePresence mode="wait" initial={false}>
+                        <motion.div
+                            key={mode}
+                            initial={{ opacity: 0, y: 5 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -4 }}
+                            transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
+                            className="flex flex-col gap-4 flex-1"
+                        >
                     {/* REDACT INSPECTOR */}
                     {mode === 'redact' && (
                         <>
@@ -2339,6 +2512,8 @@ export default function PdfStudio({
                             </div>
                         </div>
                     )}
+                        </motion.div>
+                    </AnimatePresence>
                 </aside>
             </div>
 
