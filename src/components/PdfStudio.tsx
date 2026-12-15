@@ -1,119 +1,124 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { open, save } from '@tauri-apps/plugin-dialog'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import {
     ArrowDown,
     ArrowLeft,
     ArrowUp,
+    Check,
     CopyPlus,
+    Download,
     Eye,
     EyeOff,
+    FilePlus2,
     FileWarning,
     Highlighter,
     Layers,
     Loader2,
     Lock,
+    PenTool,
     RotateCcw,
     RotateCw,
     Search,
+    Signature,
     Trash2,
+    Type,
     Undo2,
+    Unlock,
     X,
     ZoomIn,
     ZoomOut,
 } from 'lucide-react'
+import SignaturePadModal from './SignaturePadModal'
+import { buildExportedPdf } from '../pdf/exporter'
+import {
+    PRIVACY_PATTERNS,
+    formatPageNumberLabel,
+    parsePageSelection,
+    type AnnotateTool,
+    type CompressLevel,
+    type PageItem,
+    type PageNumberConfig,
+    type PageNumberFormat,
+    type PageNumberPosition,
+    type PageScope,
+    type PdfSourceDoc,
+    type ProtectConfig,
+    type RedactionBox,
+    type SearchMatch,
+    type SignatureItem,
+    type StrokeItem,
+    type StudioMode,
+    type TextItemBox,
+    type TextNoteItem,
+    type WatermarkConfig,
+} from '../pdf/types'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
-type StudioMode = 'redact' | 'organize' | 'annotate' | 'protect'
-type PageScope = 'current' | 'all' | 'odd' | 'even' | 'custom'
+const PEN_COLORS = ['#111111', '#dc2626', '#2563eb', '#16a34a']
+const HIGHLIGHT_COLORS = ['#facc15', '#4ade80', '#f472b6', '#38bdf8']
 
-function parsePageSelection(
-    scope: PageScope,
-    customInput: string,
-    activeIndex: number,
-    totalPages: number,
-): { indices: number[]; error?: string } {
-    if (totalPages <= 0) return { indices: [] }
-    if (scope === 'current') return { indices: [Math.min(activeIndex, totalPages - 1)] }
-    if (scope === 'all') return { indices: Array.from({ length: totalPages }, (_, i) => i) }
-    if (scope === 'odd') return { indices: Array.from({ length: totalPages }, (_, i) => i).filter(i => (i + 1) % 2 === 1) }
-    if (scope === 'even') return { indices: Array.from({ length: totalPages }, (_, i) => i).filter(i => (i + 1) % 2 === 0) }
+function formatBytes(bytes: number) {
+    if (bytes < 1024) return `${bytes} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
 
-    const raw = customInput.trim()
-    if (!raw) return { indices: [] }
-    const selected = new Set<number>()
-    for (const part of raw.split(',')) {
-        const token = part.trim()
-        if (!token) continue
-        if (token.includes('-')) {
-            const pieces = token.split('-').map(s => s.trim())
-            if (pieces.length !== 2 || !/^\d+$/.test(pieces[0]) || !/^\d+$/.test(pieces[1])) {
-                return { indices: [], error: `Invalid range "${token}"` }
+function fileNameFromPath(path: string) {
+    return path.split(/[\\/]/).pop() || path
+}
+
+async function loadPdfSource(path: string, sourceId: string): Promise<{
+    source: PdfSourceDoc
+    textBoxes: TextItemBox[]
+}> {
+    const raw = await invoke<ArrayBuffer | number[]>('read_pdf_preview', { path })
+    const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw)
+    // Pass a copy to pdf.js because pdf.js transfers/detaches the underlying ArrayBuffer
+    const loadingTask = pdfjsLib.getDocument({ data: bytes.slice() })
+    const pdfjsDoc = await loadingTask.promise
+
+    const textBoxes: TextItemBox[] = []
+    for (let p = 1; p <= pdfjsDoc.numPages; p++) {
+        const page = await pdfjsDoc.getPage(p)
+        const viewport = page.getViewport({ scale: 1 })
+        const content = await page.getTextContent()
+        for (const item of content.items) {
+            if (!('str' in item) || !item.str.trim()) continue
+            const tx = pdfjsLib.Util.transform(viewport.transform, item.transform)
+            const fontHeight = Math.hypot(tx[2], tx[3]) || Math.abs(item.height) || 12
+            const width = (item.width || 0) * viewport.scale
+            const x = tx[4]
+            const y = tx[5] - fontHeight
+            if (viewport.width > 0 && viewport.height > 0 && width > 0) {
+                textBoxes.push({
+                    sourceId,
+                    originalPage: p,
+                    text: item.str,
+                    x: Math.max(0, x / viewport.width),
+                    y: Math.max(0, y / viewport.height),
+                    w: Math.min(1, width / viewport.width),
+                    h: Math.min(1, (fontHeight * 1.18) / viewport.height),
+                })
             }
-            const start = parseInt(pieces[0], 10)
-            const end = parseInt(pieces[1], 10)
-            if (start < 1 || end < 1 || start > totalPages || end > totalPages) {
-                return { indices: [], error: `Pages must be 1–${totalPages}` }
-            }
-            const lo = Math.min(start, end)
-            const hi = Math.max(start, end)
-            for (let p = lo; p <= hi; p++) selected.add(p - 1)
-        } else {
-            if (!/^\d+$/.test(token)) {
-                return { indices: [], error: `Invalid page "${token}"` }
-            }
-            const p = parseInt(token, 10)
-            if (p < 1 || p > totalPages) {
-                return { indices: [], error: `Page ${p} out of range (1–${totalPages})` }
-            }
-            selected.add(p - 1)
         }
     }
-    return { indices: Array.from(selected).sort((a, b) => a - b) }
-}
 
-interface PageItem {
-    originalPage: number // 1-based page number in source PDF
-    rotation: number // additional degrees: 0, 90, 180, 270
+    return {
+        source: {
+            id: sourceId,
+            path,
+            name: fileNameFromPath(path),
+            bytes,
+            pdfjsDoc,
+            loadingTask,
+        },
+        textBoxes,
+    }
 }
-
-interface RedactionBox {
-    id: string
-    originalPage: number
-    x: number // normalized 0..1 relative to unrotated page viewport
-    y: number
-    w: number
-    h: number
-    label?: string
-}
-
-interface TextItemBox {
-    originalPage: number
-    text: string
-    x: number
-    y: number
-    w: number
-    h: number
-}
-
-interface SearchMatch {
-    id: string
-    originalPage: number
-    text: string
-    x: number
-    y: number
-    w: number
-    h: number
-}
-
-const PRIVACY_PATTERNS: { id: string; label: string; regex: RegExp }[] = [
-    { id: 'ssn', label: 'SSN', regex: /\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/ },
-    { id: 'email', label: 'Email', regex: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/ },
-    { id: 'phone', label: 'Phone', regex: /\b(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]?\d{3}[-.\s]?\d{4}\b/ },
-    { id: 'card', label: 'Card #', regex: /\b(?:\d{4}[-\s]?){3}\d{4}\b/ },
-]
 
 function PageThumbnail({
     doc,
@@ -287,36 +292,74 @@ function PdfPageCanvas({
     doc,
     pageItem,
     displayIndex,
+    totalPages,
     zoom,
     mode,
+    annotateTool,
+    drawColor,
+    pendingSignatureUrl,
+    textNoteDraft,
+    textNoteSize,
     solidPreview,
     textItems,
     matches,
     redactions,
+    strokes,
+    textNotes,
+    signatures,
+    watermark,
+    pageNumbers,
     onAddMatchRedaction,
     onAddManualRedaction,
     onRemoveRedaction,
+    onAddStroke,
+    onAddTextNote,
+    onRemoveTextNote,
+    onPlaceSignature,
+    onMoveSignature,
+    onRemoveSignature,
     registerElement,
 }: {
     doc: pdfjsLib.PDFDocumentProxy
     pageItem: PageItem
     displayIndex: number
+    totalPages: number
     zoom: number
     mode: StudioMode
+    annotateTool: AnnotateTool
+    drawColor: string
+    pendingSignatureUrl: string | null
+    textNoteDraft: string
+    textNoteSize: number
     solidPreview: boolean
     textItems: TextItemBox[]
     matches: SearchMatch[]
     redactions: RedactionBox[]
+    strokes: StrokeItem[]
+    textNotes: TextNoteItem[]
+    signatures: SignatureItem[]
+    watermark: WatermarkConfig
+    pageNumbers: PageNumberConfig
     onAddMatchRedaction: (m: SearchMatch) => void
-    onAddManualRedaction: (originalPage: number, box: { x: number; y: number; w: number; h: number }, label?: string) => void
+    onAddManualRedaction: (pageKey: string, box: { x: number; y: number; w: number; h: number }, label?: string) => void
     onRemoveRedaction: (id: string) => void
+    onAddStroke: (stroke: StrokeItem) => void
+    onAddTextNote: (note: TextNoteItem) => void
+    onRemoveTextNote: (id: string) => void
+    onPlaceSignature: (pageKey: string, x: number, y: number) => void
+    onMoveSignature: (id: string, x: number, y: number, w?: number, h?: number) => void
+    onRemoveSignature: (id: string) => void
     registerElement: (idx: number, el: HTMLDivElement | null) => void
 }) {
     const wrapperRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
-    const [dims, setDims] = useState<{ w: number; h: number }>({ w: Math.round(612 * 1.25 * zoom), h: Math.round(792 * 1.25 * zoom) })
+    const [dims, setDims] = useState<{ w: number; h: number }>({
+        w: Math.round(612 * 1.25 * zoom),
+        h: Math.round(792 * 1.25 * zoom),
+    })
     const [visible, setVisible] = useState(displayIndex < 3)
     const [draftBox, setDraftBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+    const [draftStroke, setDraftStroke] = useState<{ x: number; y: number }[] | null>(null)
     const [hoveredTextIdx, setHoveredTextIdx] = useState<number | null>(null)
 
     useEffect(() => {
@@ -393,24 +436,90 @@ function PdfPageCanvas({
     }, [mode, draftBox, textItems, hoveredTextIdx])
 
     const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-        if (mode !== 'redact' || e.button !== 0 || !wrapperRef.current) return
-        if ((e.target as HTMLElement).closest('button')) return
-        e.preventDefault()
+        if (e.button !== 0 || !wrapperRef.current) return
+        if ((e.target as HTMLElement).closest('button, [data-sig-item]')) return
 
         const rect = wrapperRef.current.getBoundingClientRect()
         if (rect.width <= 0 || rect.height <= 0) return
+        const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+        const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
+
+        // ANNOTATE: Place signature
+        if (mode === 'annotate' && annotateTool === 'sign' && pendingSignatureUrl) {
+            e.preventDefault()
+            onPlaceSignature(pageItem.key, Math.max(0, Math.min(0.75, nx - 0.12)), Math.max(0, Math.min(0.9, ny - 0.04)))
+            return
+        }
+
+        // ANNOTATE: Place text note
+        if (mode === 'annotate' && annotateTool === 'text') {
+            e.preventDefault()
+            const content = textNoteDraft.trim() || 'Note'
+            onAddTextNote({
+                id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                pageKey: pageItem.key,
+                x: nx,
+                y: ny,
+                text: content,
+                color: drawColor,
+                fontSize: textNoteSize,
+            })
+            return
+        }
+
+        // ANNOTATE: Freehand Pen or Highlighter
+        if (mode === 'annotate' && (annotateTool === 'pen' || annotateTool === 'highlight')) {
+            e.preventDefault()
+            const pointerId = e.pointerId
+            const el = e.currentTarget
+            try { el.setPointerCapture(pointerId) } catch { /* ignore */ }
+            const pts: { x: number; y: number }[] = [{ x: nx, y: ny }]
+            setDraftStroke(pts)
+
+            const onMove = (ev: PointerEvent) => {
+                if (ev.pointerId !== pointerId) return
+                const px = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width))
+                const py = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height))
+                pts.push({ x: px, y: py })
+                setDraftStroke(pts.slice())
+            }
+            const onUp = (ev: PointerEvent) => {
+                if (ev.pointerId !== pointerId) return
+                try { if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId) } catch { /* ignore */ }
+                window.removeEventListener('pointermove', onMove)
+                window.removeEventListener('pointerup', onUp)
+                window.removeEventListener('pointercancel', onUp)
+                setDraftStroke(null)
+                if (pts.length >= 2) {
+                    onAddStroke({
+                        id: `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                        pageKey: pageItem.key,
+                        tool: annotateTool,
+                        color: drawColor,
+                        width: annotateTool === 'highlight' ? 0.022 : 0.0035,
+                        points: pts,
+                    })
+                }
+            }
+            window.addEventListener('pointermove', onMove)
+            window.addEventListener('pointerup', onUp)
+            window.addEventListener('pointercancel', onUp)
+            return
+        }
+
+        // REDACT: Click text or drag custom box
+        if (mode !== 'redact') return
+        e.preventDefault()
 
         const startClientX = e.clientX
         const startClientY = e.clientY
-        const startX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-        const startY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
         const pointerId = e.pointerId
         const el = e.currentTarget
         const clickedText = hoveredTextIdx !== null ? textItems[hoveredTextIdx] : null
         try { el.setPointerCapture(pointerId) } catch { /* ignore */ }
 
         let dragged = false
-        let latest = { x: startX, y: startY, w: 0, h: 0 }
+        let latest = { x: nx, y: ny, w: 0, h: 0 }
 
         const onMove = (ev: PointerEvent) => {
             if (ev.pointerId !== pointerId) return
@@ -420,10 +529,10 @@ function PdfPageCanvas({
             const curX = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width))
             const curY = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height))
             latest = {
-                x: Math.min(startX, curX),
-                y: Math.min(startY, curY),
-                w: Math.abs(curX - startX),
-                h: Math.abs(curY - startY),
+                x: Math.min(nx, curX),
+                y: Math.min(ny, curY),
+                w: Math.abs(curX - nx),
+                h: Math.abs(curY - ny),
             }
             setDraftBox(latest)
         }
@@ -436,10 +545,10 @@ function PdfPageCanvas({
             window.removeEventListener('pointercancel', onUp)
             setDraftBox(null)
             if (dragged && latest.w > 0.01 && latest.h > 0.008) {
-                onAddManualRedaction(pageItem.originalPage, latest)
+                onAddManualRedaction(pageItem.key, latest)
             } else if (!dragged && clickedText) {
                 onAddManualRedaction(
-                    pageItem.originalPage,
+                    pageItem.key,
                     {
                         x: Math.max(0, clickedText.x - 0.004),
                         y: Math.max(0, clickedText.y - 0.003),
@@ -454,9 +563,88 @@ function PdfPageCanvas({
         window.addEventListener('pointermove', onMove)
         window.addEventListener('pointerup', onUp)
         window.addEventListener('pointercancel', onUp)
-    }, [mode, pageItem.originalPage, onAddManualRedaction, hoveredTextIdx, textItems])
+    }, [
+        mode,
+        annotateTool,
+        drawColor,
+        pendingSignatureUrl,
+        textNoteDraft,
+        textNoteSize,
+        pageItem.key,
+        hoveredTextIdx,
+        textItems,
+        onAddManualRedaction,
+        onAddStroke,
+        onAddTextNote,
+        onPlaceSignature,
+    ])
+
+    const startSignatureDrag = (sig: SignatureItem, resize: boolean, e: React.PointerEvent<HTMLElement>) => {
+        if (e.button !== 0 || !wrapperRef.current) return
+        e.preventDefault()
+        e.stopPropagation()
+        const rect = wrapperRef.current.getBoundingClientRect()
+        const startX = e.clientX
+        const startY = e.clientY
+        const orig = { ...sig }
+        const pointerId = e.pointerId
+
+        const onMove = (ev: PointerEvent) => {
+            if (ev.pointerId !== pointerId) return
+            const dx = (ev.clientX - startX) / rect.width
+            const dy = (ev.clientY - startY) / rect.height
+            if (resize) {
+                const nw = Math.max(0.08, Math.min(1 - orig.x, orig.w + dx))
+                const aspect = orig.h / orig.w
+                const nh = Math.max(0.03, Math.min(1 - orig.y, nw * aspect))
+                onMoveSignature(sig.id, orig.x, orig.y, nw, nh)
+            } else {
+                onMoveSignature(
+                    sig.id,
+                    Math.max(0, Math.min(1 - orig.w, orig.x + dx)),
+                    Math.max(0, Math.min(1 - orig.h, orig.y + dy)),
+                )
+            }
+        }
+        const onUp = (ev: PointerEvent) => {
+            if (ev.pointerId !== pointerId) return
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+            window.removeEventListener('pointercancel', onUp)
+        }
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+        window.addEventListener('pointercancel', onUp)
+    }
 
     const hoveredText = mode === 'redact' && hoveredTextIdx !== null ? textItems[hoveredTextIdx] : null
+    const pageNumLabel = pageNumbers.enabled
+        ? formatPageNumberLabel(pageNumbers.format, pageNumbers.startAt + displayIndex, totalPages)
+        : null
+
+    const pageNumPosClass =
+        pageNumbers.position === 'bottom-left'
+            ? 'bottom-3 left-5'
+            : pageNumbers.position === 'bottom-right'
+                ? 'bottom-3 right-5'
+                : pageNumbers.position === 'top-center'
+                    ? 'top-3 left-1/2 -translate-x-1/2'
+                    : pageNumbers.position === 'top-right'
+                        ? 'top-3 right-5'
+                        : 'bottom-3 left-1/2 -translate-x-1/2'
+
+    const cursorClass =
+        mode === 'redact'
+            ? hoveredText
+                ? 'cursor-text'
+                : 'cursor-crosshair'
+            : mode === 'annotate'
+                ? annotateTool === 'text'
+                    ? 'cursor-text'
+                    : annotateTool === 'pen' || annotateTool === 'highlight' || (annotateTool === 'sign' && pendingSignatureUrl)
+                        ? 'cursor-crosshair'
+                        : ''
+                : ''
 
     return (
         <div
@@ -466,11 +654,124 @@ function PdfPageCanvas({
             onPointerMove={handlePointerMoveHover}
             onPointerLeave={() => setHoveredTextIdx(null)}
             style={{ width: dims.w, height: dims.h }}
-            className={`relative bg-white shadow-[0_20px_60px_rgba(0,0,0,0.85)] rounded-sm shrink-0 ${
-                mode === 'redact' ? (hoveredText ? 'cursor-text' : 'cursor-crosshair') : ''
-            }`}
+            className={`relative bg-white shadow-[0_20px_60px_rgba(0,0,0,0.85)] rounded-sm shrink-0 overflow-hidden ${cursorClass}`}
         >
             <canvas ref={canvasRef} className="block" />
+
+            {/* Freehand Pen & Highlighter SVG Layer */}
+            {(strokes.length > 0 || draftStroke) && (
+                <svg
+                    viewBox="0 0 1000 1000"
+                    preserveAspectRatio="none"
+                    className="absolute inset-0 w-full h-full pointer-events-none"
+                >
+                    {strokes.map(s => (
+                        <polyline
+                            key={s.id}
+                            fill="none"
+                            stroke={s.color}
+                            strokeWidth={s.width * 1000}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeOpacity={s.tool === 'highlight' ? 0.35 : 0.95}
+                            points={s.points.map(p => `${p.x * 1000},${p.y * 1000}`).join(' ')}
+                        />
+                    ))}
+                    {draftStroke && draftStroke.length >= 2 && (
+                        <polyline
+                            fill="none"
+                            stroke={drawColor}
+                            strokeWidth={(annotateTool === 'highlight' ? 0.022 : 0.0035) * 1000}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeOpacity={annotateTool === 'highlight' ? 0.35 : 0.95}
+                            points={draftStroke.map(p => `${p.x * 1000},${p.y * 1000}`).join(' ')}
+                        />
+                    )}
+                </svg>
+            )}
+
+            {/* Text Notes Layer */}
+            {textNotes.map(note => (
+                <div
+                    key={note.id}
+                    style={{
+                        left: `${note.x * 100}%`,
+                        top: `${note.y * 100}%`,
+                        color: note.color,
+                        fontSize: `${note.fontSize * 1.25 * zoom}px`,
+                    }}
+                    className="group absolute font-sans font-semibold leading-none whitespace-nowrap"
+                >
+                    <span>{note.text}</span>
+                    <button
+                        type="button"
+                        onClick={e => { e.stopPropagation(); onRemoveTextNote(note.id) }}
+                        title="Remove text"
+                        className="opacity-0 group-hover:opacity-100 absolute -top-3 -right-4 w-4 h-4 rounded-full bg-red-600 text-white flex items-center justify-center shadow"
+                    >
+                        <X size={10} />
+                    </button>
+                </div>
+            ))}
+
+            {/* Signatures Layer */}
+            {signatures.map(sig => (
+                <div
+                    key={sig.id}
+                    data-sig-item="true"
+                    onPointerDown={e => startSignatureDrag(sig, false, e)}
+                    style={{
+                        left: `${sig.x * 100}%`,
+                        top: `${sig.y * 100}%`,
+                        width: `${sig.w * 100}%`,
+                        height: `${sig.h * 100}%`,
+                    }}
+                    className="group absolute cursor-move hover:ring-1 hover:ring-blue-400 rounded-sm"
+                >
+                    <img src={sig.dataUrl} alt="Signature" draggable={false} className="w-full h-full object-contain pointer-events-none" />
+                    <button
+                        type="button"
+                        onClick={e => { e.stopPropagation(); onRemoveSignature(sig.id) }}
+                        title="Remove signature"
+                        className="opacity-0 group-hover:opacity-100 absolute -top-2.5 -right-2.5 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shadow"
+                    >
+                        <X size={11} />
+                    </button>
+                    <div
+                        onPointerDown={e => startSignatureDrag(sig, true, e)}
+                        title="Drag to resize"
+                        className="opacity-0 group-hover:opacity-100 absolute -bottom-1 -right-1 w-3 h-3 rounded-sm bg-blue-500 cursor-nwse-resize"
+                    />
+                </div>
+            ))}
+
+            {/* Watermark Preview */}
+            {watermark.enabled && watermark.text.trim() && (
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
+                    <span
+                        style={{
+                            color: watermark.color,
+                            opacity: watermark.opacity,
+                            fontSize: `${watermark.fontSize * 1.25 * zoom}px`,
+                            transform: `rotate(${watermark.angle}deg)`,
+                        }}
+                        className="font-sans font-bold tracking-wider whitespace-nowrap select-none"
+                    >
+                        {watermark.text}
+                    </span>
+                </div>
+            )}
+
+            {/* Page Number Preview */}
+            {pageNumLabel && (
+                <div
+                    style={{ fontSize: `${11 * 1.25 * zoom}px` }}
+                    className={`absolute ${pageNumPosClass} font-sans font-medium text-neutral-700 pointer-events-none select-none`}
+                >
+                    {pageNumLabel}
+                </div>
+            )}
 
             {/* iLovePDF-style live text hover highlight */}
             {hoveredText && !draftBox && (
@@ -485,7 +786,7 @@ function PdfPageCanvas({
                 />
             )}
 
-            {/* Search match highlights (not yet redacted) */}
+            {/* Search match highlights */}
             {mode === 'redact' && matches.map(m => {
                 if (redactions.some(r => r.id === m.id)) return null
                 return (
@@ -535,7 +836,7 @@ function PdfPageCanvas({
                 </div>
             ))}
 
-            {/* Live draft box while dragging */}
+            {/* Live draft redaction box */}
             {draftBox && (
                 <div
                     style={{
@@ -558,7 +859,8 @@ export default function PdfStudio({
     path: string
     onBack: () => void
 }) {
-    const [doc, setDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null)
+    const [sources, setSources] = useState<Map<string, PdfSourceDoc>>(new Map())
+    const sourcesRef = useRef<Map<string, PdfSourceDoc>>(new Map())
     const [loadError, setLoadError] = useState<string | null>(null)
     const [loading, setLoading] = useState(true)
 
@@ -574,6 +876,53 @@ export default function PdfStudio({
     const [redactions, setRedactions] = useState<RedactionBox[]>([])
     const [solidPreview, setSolidPreview] = useState(true)
 
+    // Organize state
+    const [pageScope, setPageScope] = useState<PageScope>('current')
+    const [customPagesInput, setCustomPagesInput] = useState('')
+    const [confirmRevert, setConfirmRevert] = useState(false)
+    const [mergingPdf, setMergingPdf] = useState(false)
+
+    // Annotate & Sign state
+    const [annotateTool, setAnnotateTool] = useState<AnnotateTool>('pen')
+    const [drawColor, setDrawColor] = useState('#111111')
+    const [strokes, setStrokes] = useState<StrokeItem[]>([])
+    const [textNotes, setTextNotes] = useState<TextNoteItem[]>([])
+    const [textNoteDraft, setTextNoteDraft] = useState('')
+    const [textNoteSize, setTextNoteSize] = useState(14)
+    const [signatures, setSignatures] = useState<SignatureItem[]>([])
+    const [pendingSignatureUrl, setPendingSignatureUrl] = useState<string | null>(null)
+    const [showSignatureModal, setShowSignatureModal] = useState(false)
+    const [watermark, setWatermark] = useState<WatermarkConfig>({
+        enabled: false,
+        text: 'CONFIDENTIAL',
+        opacity: 0.18,
+        fontSize: 48,
+        angle: -35,
+        color: '#888888',
+    })
+    const [pageNumbers, setPageNumbers] = useState<PageNumberConfig>({
+        enabled: false,
+        position: 'bottom-center',
+        format: 'n-of-total',
+        startAt: 1,
+    })
+
+    // Protect & Optimize state
+    const [protect, setProtect] = useState<ProtectConfig>({
+        userPassword: '',
+        ownerPassword: '',
+        compressLevel: 'none',
+        stripMetadata: false,
+        flattenAll: false,
+    })
+    const [unlockPassword, setUnlockPassword] = useState('')
+    const [unlockBusy, setUnlockBusy] = useState(false)
+
+    // Export status
+    const [exporting, setExporting] = useState(false)
+    const [exportNotice, setExportNotice] = useState<{ type: 'ok' | 'err'; message: string; path?: string } | null>(null)
+
+    // DOM refs & drag-reorder ghost
     const centerScrollRef = useRef<HTMLElement>(null)
     const pageElsRef = useRef<Map<number, HTMLDivElement>>(new Map())
     const railRef = useRef<HTMLElement>(null)
@@ -586,71 +935,45 @@ export default function PdfStudio({
         startX: number
         startY: number
     } | null>(null)
-    const [pageScope, setPageScope] = useState<PageScope>('current')
-    const [customPagesInput, setCustomPagesInput] = useState('')
-    const [confirmRevert, setConfirmRevert] = useState(false)
 
-    // Load PDF document locally via Tauri binary IPC
+    const primarySource = sources.get('primary') ?? null
+
+    // Load initial PDF source
     useEffect(() => {
         let cancelled = false
-        let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null
         setLoading(true)
         setLoadError(null)
-        setDoc(null)
         setPages([])
         setTextIndex([])
         setRedactions([])
+        setStrokes([])
+        setTextNotes([])
+        setSignatures([])
         setActiveIndex(0)
+        setExportNotice(null)
 
-        const load = async () => {
-            const bytes = await invoke<ArrayBuffer | number[]>('read_pdf_preview', { path })
-            if (cancelled) return
-            const data = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : new Uint8Array(bytes)
-            loadingTask = pdfjsLib.getDocument({ data })
-            const loadedDoc = await loadingTask.promise
+        const run = async () => {
+            const { source, textBoxes } = await loadPdfSource(path, 'primary')
             if (cancelled) {
-                void loadingTask.destroy()
+                void source.loadingTask.destroy()
                 return
             }
-
-            const initialPages: PageItem[] = Array.from({ length: loadedDoc.numPages }, (_, i) => ({
-                originalPage: i + 1,
-                rotation: 0,
-            }))
-            setDoc(loadedDoc)
-            setPages(initialPages)
+            const nextMap = new Map<string, PdfSourceDoc>([['primary', source]])
+            sourcesRef.current = nextMap
+            setSources(nextMap)
+            setPages(
+                Array.from({ length: source.pdfjsDoc.numPages }, (_, i) => ({
+                    key: `primary-${i + 1}`,
+                    sourceId: 'primary',
+                    originalPage: i + 1,
+                    rotation: 0,
+                })),
+            )
+            setTextIndex(textBoxes)
             setLoading(false)
-
-            // Extract text bounding boxes across all pages in the background for instant local search/redact
-            const collected: TextItemBox[] = []
-            for (let p = 1; p <= loadedDoc.numPages; p++) {
-                if (cancelled) return
-                const page = await loadedDoc.getPage(p)
-                const viewport = page.getViewport({ scale: 1 })
-                const content = await page.getTextContent()
-                for (const raw of content.items) {
-                    if (!('str' in raw) || !raw.str.trim()) continue
-                    const tx = pdfjsLib.Util.transform(viewport.transform, raw.transform)
-                    const fontHeight = Math.hypot(tx[2], tx[3]) || Math.abs(raw.height) || 12
-                    const width = (raw.width || 0) * viewport.scale
-                    const x = tx[4]
-                    const y = tx[5] - fontHeight
-                    if (viewport.width > 0 && viewport.height > 0 && width > 0) {
-                        collected.push({
-                            originalPage: p,
-                            text: raw.str,
-                            x: Math.max(0, x / viewport.width),
-                            y: Math.max(0, y / viewport.height),
-                            w: Math.min(1, width / viewport.width),
-                            h: Math.min(1, (fontHeight * 1.18) / viewport.height),
-                        })
-                    }
-                }
-            }
-            if (!cancelled) setTextIndex(collected)
         }
 
-        void load().catch(err => {
+        void run().catch(err => {
             if (!cancelled) {
                 setLoadError(err instanceof Error ? err.message : String(err))
                 setLoading(false)
@@ -659,7 +982,8 @@ export default function PdfStudio({
 
         return () => {
             cancelled = true
-            if (loadingTask) void loadingTask.destroy()
+            sourcesRef.current.forEach(s => { void s.loadingTask.destroy() })
+            sourcesRef.current = new Map()
         }
     }, [path])
 
@@ -673,12 +997,9 @@ export default function PdfStudio({
     const scrollToPage = useCallback((idx: number) => {
         setActiveIndex(idx)
         const el = pageElsRef.current.get(idx)
-        if (el) {
-            el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-        }
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }, [])
 
-    // Sync activeIndex to whichever page is currently centered in the scroll viewport
     const handleCenterScroll = useCallback(() => {
         const container = centerScrollRef.current
         if (!container || pageElsRef.current.size === 0) return
@@ -698,31 +1019,37 @@ export default function PdfStudio({
         setActiveIndex(curr => (curr === bestIdx ? curr : bestIdx))
     }, [])
 
-    // Compute live search / privacy pattern matches across the document
+    // Live search matches mapped onto current page keys
     const searchMatches = useMemo<SearchMatch[]>(() => {
         const patternObj = activePattern ? PRIVACY_PATTERNS.find(p => p.id === activePattern) : null
         const q = searchQuery.trim().toLowerCase()
         if (!patternObj && !q) return []
 
         const matches: SearchMatch[] = []
-        textIndex.forEach((item, idx) => {
-            const hit = patternObj
-                ? patternObj.regex.test(item.text)
-                : item.text.toLowerCase().includes(q)
-            if (hit) {
-                matches.push({
-                    id: `match-${item.originalPage}-${idx}`,
-                    originalPage: item.originalPage,
-                    text: item.text.trim(),
-                    x: item.x,
-                    y: item.y,
-                    w: item.w,
-                    h: item.h,
-                })
-            }
+        pages.forEach((pageItem, displayIdx) => {
+            const items = textIndex.filter(
+                t => t.sourceId === pageItem.sourceId && t.originalPage === pageItem.originalPage,
+            )
+            items.forEach((item, idx) => {
+                const hit = patternObj
+                    ? patternObj.regex.test(item.text)
+                    : item.text.toLowerCase().includes(q)
+                if (hit) {
+                    matches.push({
+                        id: `match-${pageItem.key}-${idx}`,
+                        pageKey: pageItem.key,
+                        displayPage: displayIdx + 1,
+                        text: item.text.trim(),
+                        x: item.x,
+                        y: item.y,
+                        w: item.w,
+                        h: item.h,
+                    })
+                }
+            })
         })
         return matches
-    }, [textIndex, searchQuery, activePattern])
+    }, [pages, textIndex, searchQuery, activePattern])
 
     const addRedactionFromMatch = useCallback((m: SearchMatch) => {
         setRedactions(prev => {
@@ -731,7 +1058,7 @@ export default function PdfStudio({
                 ...prev,
                 {
                     id: m.id,
-                    originalPage: m.originalPage,
+                    pageKey: m.pageKey,
                     x: Math.max(0, m.x - 0.004),
                     y: Math.max(0, m.y - 0.003),
                     w: Math.min(1, m.w + 0.008),
@@ -751,7 +1078,7 @@ export default function PdfStudio({
                 existing.add(m.id)
                 additions.push({
                     id: m.id,
-                    originalPage: m.originalPage,
+                    pageKey: m.pageKey,
                     x: Math.max(0, m.x - 0.004),
                     y: Math.max(0, m.y - 0.003),
                     w: Math.min(1, m.w + 0.008),
@@ -763,27 +1090,65 @@ export default function PdfStudio({
         })
     }, [searchMatches])
 
-    const addManualRedaction = useCallback((
-        originalPage: number,
-        box: { x: number; y: number; w: number; h: number },
-        label?: string,
-    ) => {
-        setRedactions(prev => [
-            ...prev,
-            {
-                id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                originalPage,
-                ...box,
-                label: label || 'Manual redaction',
-            },
-        ])
-    }, [])
+    const addManualRedaction = useCallback(
+        (pageKey: string, box: { x: number; y: number; w: number; h: number }, label?: string) => {
+            setRedactions(prev => [
+                ...prev,
+                {
+                    id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    pageKey,
+                    ...box,
+                    label: label || 'Manual redaction',
+                },
+            ])
+        },
+        [],
+    )
 
     const removeRedaction = useCallback((id: string) => {
         setRedactions(prev => prev.filter(r => r.id !== id))
     }, [])
 
-    // Organize helpers
+    // Annotate handlers
+    const addStroke = useCallback((stroke: StrokeItem) => {
+        setStrokes(prev => [...prev, stroke])
+    }, [])
+
+    const addTextNote = useCallback((note: TextNoteItem) => {
+        setTextNotes(prev => [...prev, note])
+    }, [])
+
+    const removeTextNote = useCallback((id: string) => {
+        setTextNotes(prev => prev.filter(n => n.id !== id))
+    }, [])
+
+    const placeSignature = useCallback((pageKey: string, x: number, y: number) => {
+        if (!pendingSignatureUrl) return
+        setSignatures(prev => [
+            ...prev,
+            {
+                id: `sig-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                pageKey,
+                x,
+                y,
+                w: 0.24,
+                h: 0.08,
+                dataUrl: pendingSignatureUrl,
+            },
+        ])
+    }, [pendingSignatureUrl])
+
+    const moveSignature = useCallback((id: string, x: number, y: number, w?: number, h?: number) => {
+        setSignatures(prev =>
+            prev.map(s => (s.id === id ? { ...s, x, y, w: w ?? s.w, h: h ?? s.h } : s)),
+        )
+    }, [])
+
+    const removeSignature = useCallback((id: string) => {
+        setSignatures(prev => prev.filter(s => s.id !== id))
+    }, [])
+
+    // Organize handlers
     const rotatePage = (idx: number, delta: number) => {
         setPages(prev => prev.map((p, i) => (i === idx ? { ...p, rotation: (p.rotation + delta + 360) % 360 } : p)))
     }
@@ -808,10 +1173,57 @@ export default function PdfStudio({
         setActiveIndex(curr => Math.max(0, pages.length - 1 - curr))
     }
     const resetOrganize = () => {
-        if (!doc) return
-        setPages(Array.from({ length: doc.numPages }, (_, i) => ({ originalPage: i + 1, rotation: 0 })))
+        if (!primarySource) return
+        setPages(
+            Array.from({ length: primarySource.pdfjsDoc.numPages }, (_, i) => ({
+                key: `primary-${i + 1}`,
+                sourceId: 'primary',
+                originalPage: i + 1,
+                rotation: 0,
+            })),
+        )
         setActiveIndex(0)
         setConfirmRevert(false)
+    }
+
+    const handleMergePdf = async () => {
+        if (mergingPdf) return
+        setMergingPdf(true)
+        try {
+            const picked = await open({
+                multiple: true,
+                filters: [{ name: 'PDF', extensions: ['pdf'] }],
+            })
+            if (!picked) return
+            const paths = Array.isArray(picked) ? picked : [picked]
+            const nextMap = new Map(sourcesRef.current)
+            const appendedPages: PageItem[] = []
+            const appendedText: TextItemBox[] = []
+
+            for (const p of paths) {
+                const sid = `src-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+                const { source, textBoxes } = await loadPdfSource(p, sid)
+                nextMap.set(sid, source)
+                for (let i = 1; i <= source.pdfjsDoc.numPages; i++) {
+                    appendedPages.push({
+                        key: `${sid}-${i}`,
+                        sourceId: sid,
+                        originalPage: i,
+                        rotation: 0,
+                    })
+                }
+                appendedText.push(...textBoxes)
+            }
+
+            sourcesRef.current = nextMap
+            setSources(nextMap)
+            setPages(prev => [...prev, ...appendedPages])
+            setTextIndex(prev => [...prev, ...appendedText])
+        } catch (err) {
+            setExportNotice({ type: 'err', message: String(err) })
+        } finally {
+            setMergingPdf(false)
+        }
     }
 
     const pageSelection = useMemo(
@@ -834,7 +1246,12 @@ export default function PdfStudio({
             const next: PageItem[] = []
             prev.forEach((p, i) => {
                 next.push(p)
-                if (targetSet.has(i)) next.push({ ...p })
+                if (targetSet.has(i)) {
+                    next.push({
+                        ...p,
+                        key: `${p.sourceId}-${p.originalPage}-dup-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                    })
+                }
             })
             return next
         })
@@ -850,6 +1267,7 @@ export default function PdfStudio({
         })
     }
 
+    // Apple-style drag-to-reorder in left rail
     const startThumbnailDrag = useCallback((fromIdx: number, e: React.PointerEvent<HTMLDivElement>) => {
         if (e.button !== 0 || pages.length < 2) return
         if ((e.target as HTMLElement).closest('button')) return
@@ -875,9 +1293,7 @@ export default function PdfStudio({
             const nodes = Array.from(rail.querySelectorAll<HTMLElement>('[data-page-idx]'))
             for (let i = 0; i < nodes.length; i++) {
                 const rect = nodes[i].getBoundingClientRect()
-                if (clientY < rect.top + rect.height / 2) {
-                    return i
-                }
+                if (clientY < rect.top + rect.height / 2) return i
             }
             return nodes.length - 1
         }
@@ -937,19 +1353,104 @@ export default function PdfStudio({
         window.addEventListener('pointercancel', onUp)
     }, [pages.length])
 
-    const redactionCountByPage = useMemo(() => {
-        const map = new Map<number, number>()
+    // Real local export (full document or selected pages only)
+    const handleExport = async (onlyIndices?: number[]) => {
+        if (!primarySource || exporting) return
+        setExportNotice(null)
+        setExporting(true)
+        try {
+            const stem = primarySource.name.replace(/\.pdf$/i, '')
+            const suffix = onlyIndices
+                ? '-extracted'
+                : redactions.length > 0
+                    ? '-redacted'
+                    : protect.userPassword
+                        ? '-protected'
+                        : protect.compressLevel !== 'none'
+                            ? '-compressed'
+                            : '-edited'
+            const destination = await save({
+                defaultPath: `${stem}${suffix}.pdf`,
+                filters: [{ name: 'PDF', extensions: ['pdf'] }],
+            })
+            if (!destination) return
+
+            const pdfBytes = await buildExportedPdf({
+                sources: sourcesRef.current,
+                pages,
+                redactions,
+                strokes,
+                textNotes,
+                signatures,
+                watermark,
+                pageNumbers,
+                stripMetadata: protect.stripMetadata,
+                flattenAll: protect.flattenAll,
+                onlyIndices,
+            })
+
+            const sourcePaths = Array.from(sourcesRef.current.values()).map(s => s.path)
+            const res = await invoke<{ path: string; size_bytes: number }>('save_pdf_studio', {
+                destination,
+                sourcePaths,
+                bytes: Array.from(pdfBytes),
+                userPassword: protect.userPassword || null,
+                ownerPassword: protect.ownerPassword || null,
+                compressLevel: protect.compressLevel === 'none' ? null : protect.compressLevel,
+            })
+            setExportNotice({
+                type: 'ok',
+                message: `Saved (${formatBytes(res.size_bytes)})`,
+                path: res.path,
+            })
+        } catch (err) {
+            setExportNotice({ type: 'err', message: String(err) })
+        } finally {
+            setExporting(false)
+        }
+    }
+
+    const handleUnlockPdf = async () => {
+        if (!primarySource || unlockBusy) return
+        setExportNotice(null)
+        setUnlockBusy(true)
+        try {
+            const stem = primarySource.name.replace(/\.pdf$/i, '')
+            const destination = await save({
+                defaultPath: `${stem}-unlocked.pdf`,
+                filters: [{ name: 'PDF', extensions: ['pdf'] }],
+            })
+            if (!destination) return
+            const res = await invoke<{ path: string; size_bytes: number }>('unlock_pdf_file', {
+                path: primarySource.path,
+                password: unlockPassword,
+                destination,
+            })
+            setExportNotice({
+                type: 'ok',
+                message: `Unlocked (${formatBytes(res.size_bytes)})`,
+                path: res.path,
+            })
+            setUnlockPassword('')
+        } catch (err) {
+            setExportNotice({ type: 'err', message: String(err) })
+        } finally {
+            setUnlockBusy(false)
+        }
+    }
+
+    const redactionCountByKey = useMemo(() => {
+        const map = new Map<string, number>()
         for (const r of redactions) {
-            map.set(r.originalPage, (map.get(r.originalPage) || 0) + 1)
+            map.set(r.pageKey, (map.get(r.pageKey) || 0) + 1)
         }
         return map
     }, [redactions])
 
-    const hasChanges =
-        redactions.length > 0 ||
-        (doc !== null &&
-            (pages.length !== doc.numPages ||
-                pages.some((p, i) => p.originalPage !== i + 1 || p.rotation !== 0)))
+    const organizeModified =
+        primarySource !== null &&
+        (pages.length !== primarySource.pdfjsDoc.numPages ||
+            pages.some((p, i) => p.sourceId !== 'primary' || p.originalPage !== i + 1 || p.rotation !== 0))
 
     return (
         <div className="flex-1 min-h-0 flex flex-col bg-[#080808] text-neutral-200 overflow-hidden select-none">
@@ -996,13 +1497,39 @@ export default function PdfStudio({
                     </div>
                 </div>
 
-                {/* Right: Page Count + Zoom + Export */}
+                {/* Right: Status Toast + Page Counter + Zoom + Export */}
                 <div className="flex items-center gap-2.5 shrink-0">
-                    {doc && (
+                    {exportNotice && (
+                        <div
+                            className={`flex items-center gap-2 px-2.5 py-1 rounded text-[11px] ${
+                                exportNotice.type === 'ok'
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : 'bg-red-500/15 text-red-300'
+                            }`}
+                        >
+                            {exportNotice.type === 'ok' && <Check size={12} />}
+                            <span className="max-w-[200px] truncate">{exportNotice.message}</span>
+                            {exportNotice.path && (
+                                <button
+                                    type="button"
+                                    onClick={() => window.electron.send('toMain', { type: 'openFile', path: exportNotice.path! })}
+                                    className="underline text-emerald-200 hover:text-white"
+                                >
+                                    Show
+                                </button>
+                            )}
+                            <button type="button" onClick={() => setExportNotice(null)} className="opacity-70 hover:opacity-100">
+                                <X size={11} />
+                            </button>
+                        </div>
+                    )}
+
+                    {primarySource && (
                         <span className="text-[11px] font-mono text-neutral-500 tabular-nums shrink-0">
                             {activeIndex + 1} / {pages.length}
                         </span>
                     )}
+
                     <div className="hidden sm:flex items-center gap-0.5 bg-[#161616] rounded p-0.5 font-mono text-[11px]">
                         <button
                             type="button"
@@ -1032,11 +1559,12 @@ export default function PdfStudio({
 
                     <button
                         type="button"
-                        disabled={!hasChanges}
-                        title={hasChanges ? 'Export flattened PDF (wiring next!)' : 'Make an edit to export'}
-                        className="h-7 px-3 rounded bg-blue-600 hover:bg-blue-500 disabled:bg-[#1a1a1a] disabled:text-neutral-500 text-white text-xs font-medium transition-none"
+                        onClick={() => void handleExport()}
+                        disabled={!primarySource || exporting}
+                        className="h-7 px-3 rounded bg-blue-600 hover:bg-blue-500 disabled:bg-[#1a1a1a] disabled:text-neutral-500 text-white text-xs font-medium flex items-center gap-1.5 transition-none"
                     >
-                        Export PDF
+                        {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+                        <span>{exporting ? 'Exporting…' : 'Export PDF'}</span>
                     </button>
                 </div>
             </div>
@@ -1045,7 +1573,9 @@ export default function PdfStudio({
             <div className="flex-1 min-h-0 flex overflow-hidden">
                 {/* Left Pane: Page Thumbnails */}
                 <aside ref={railRef} className="w-44 shrink-0 bg-[#0c0c0c] overflow-y-auto custom-scrollbar p-3 space-y-2.5">
-                    {doc && pages.map((pageItem, idx) => {
+                    {pages.map((pageItem, idx) => {
+                        const src = sources.get(pageItem.sourceId)
+                        if (!src) return null
                         const dropIndicator =
                             dragReorder && dragReorder.from !== dragReorder.over && dragReorder.over === idx
                                 ? dragReorder.from > dragReorder.over
@@ -1054,14 +1584,14 @@ export default function PdfStudio({
                                 : null
                         return (
                             <PageThumbnail
-                                key={`${pageItem.originalPage}-${idx}`}
-                                doc={doc}
+                                key={pageItem.key}
+                                doc={src.pdfjsDoc}
                                 pageItem={pageItem}
                                 displayIndex={idx}
                                 isActive={idx === activeIndex}
                                 isDragging={dragReorder?.from === idx}
                                 dropIndicator={dropIndicator}
-                                redactionCount={redactionCountByPage.get(pageItem.originalPage) || 0}
+                                redactionCount={redactionCountByKey.get(pageItem.key) || 0}
                                 organizeMode={mode === 'organize'}
                                 canMoveUp={idx > 0}
                                 canMoveDown={idx < pages.length - 1}
@@ -1095,29 +1625,53 @@ export default function PdfStudio({
                             <p>{loadError}</p>
                         </div>
                     ) : (
-                        doc && pages.map((pageItem, idx) => (
-                            <PdfPageCanvas
-                                key={`${pageItem.originalPage}-${idx}`}
-                                doc={doc}
-                                pageItem={pageItem}
-                                displayIndex={idx}
-                                zoom={zoom}
-                                mode={mode}
-                                solidPreview={solidPreview}
-                                textItems={textIndex.filter(t => t.originalPage === pageItem.originalPage)}
-                                matches={searchMatches.filter(m => m.originalPage === pageItem.originalPage)}
-                                redactions={redactions.filter(r => r.originalPage === pageItem.originalPage)}
-                                onAddMatchRedaction={addRedactionFromMatch}
-                                onAddManualRedaction={addManualRedaction}
-                                onRemoveRedaction={removeRedaction}
-                                registerElement={registerPageElement}
-                            />
-                        ))
+                        pages.map((pageItem, idx) => {
+                            const src = sources.get(pageItem.sourceId)
+                            if (!src) return null
+                            return (
+                                <PdfPageCanvas
+                                    key={pageItem.key}
+                                    doc={src.pdfjsDoc}
+                                    pageItem={pageItem}
+                                    displayIndex={idx}
+                                    totalPages={pages.length}
+                                    zoom={zoom}
+                                    mode={mode}
+                                    annotateTool={annotateTool}
+                                    drawColor={drawColor}
+                                    pendingSignatureUrl={pendingSignatureUrl}
+                                    textNoteDraft={textNoteDraft}
+                                    textNoteSize={textNoteSize}
+                                    solidPreview={solidPreview}
+                                    textItems={textIndex.filter(
+                                        t => t.sourceId === pageItem.sourceId && t.originalPage === pageItem.originalPage,
+                                    )}
+                                    matches={searchMatches.filter(m => m.pageKey === pageItem.key)}
+                                    redactions={redactions.filter(r => r.pageKey === pageItem.key)}
+                                    strokes={strokes.filter(s => s.pageKey === pageItem.key)}
+                                    textNotes={textNotes.filter(n => n.pageKey === pageItem.key)}
+                                    signatures={signatures.filter(s => s.pageKey === pageItem.key)}
+                                    watermark={watermark}
+                                    pageNumbers={pageNumbers}
+                                    onAddMatchRedaction={addRedactionFromMatch}
+                                    onAddManualRedaction={addManualRedaction}
+                                    onRemoveRedaction={removeRedaction}
+                                    onAddStroke={addStroke}
+                                    onAddTextNote={addTextNote}
+                                    onRemoveTextNote={removeTextNote}
+                                    onPlaceSignature={placeSignature}
+                                    onMoveSignature={moveSignature}
+                                    onRemoveSignature={removeSignature}
+                                    registerElement={registerPageElement}
+                                />
+                            )
+                        })
                     )}
                 </main>
 
                 {/* Right Pane: Contextual Tool Inspector */}
                 <aside className="w-72 shrink-0 bg-[#0e0e0e] overflow-y-auto custom-scrollbar p-4 flex flex-col gap-4">
+                    {/* REDACT INSPECTOR */}
                     {mode === 'redact' && (
                         <>
                             <div>
@@ -1147,7 +1701,6 @@ export default function PdfStudio({
                                     )}
                                 </div>
 
-                                {/* Quick Privacy Pattern Chips */}
                                 <div className="flex flex-wrap gap-1.5 mt-2.5">
                                     {PRIVACY_PATTERNS.map(pat => (
                                         <button
@@ -1169,7 +1722,6 @@ export default function PdfStudio({
                                 </div>
                             </div>
 
-                            {/* Search Results */}
                             {(searchQuery.trim() || activePattern) && (
                                 <div className="space-y-2">
                                     <div className="flex items-center justify-between text-[11px]">
@@ -1197,7 +1749,7 @@ export default function PdfStudio({
                                                         key={m.id}
                                                         type="button"
                                                         onClick={() => {
-                                                            const targetIdx = pages.findIndex(p => p.originalPage === m.originalPage)
+                                                            const targetIdx = pages.findIndex(p => p.key === m.pageKey)
                                                             if (targetIdx >= 0) scrollToPage(targetIdx)
                                                             addRedactionFromMatch(m)
                                                         }}
@@ -1205,7 +1757,7 @@ export default function PdfStudio({
                                                     >
                                                         <span className="truncate text-neutral-300 font-mono">{m.text}</span>
                                                         <span className={`shrink-0 text-[10px] font-mono ${applied ? 'text-red-400' : 'text-neutral-500'}`}>
-                                                            {applied ? 'Marked' : `p.${m.originalPage}`}
+                                                            {applied ? 'Marked' : `p.${m.displayPage}`}
                                                         </span>
                                                     </button>
                                                 )
@@ -1215,7 +1767,6 @@ export default function PdfStudio({
                                 </div>
                             )}
 
-                            {/* Manual drawing hint & preview toggle */}
                             <div className="bg-[#141414] rounded-md p-3 space-y-2.5 text-[11px] text-neutral-400">
                                 <p>Hover any text and click to redact it, or drag anywhere to draw a custom box.</p>
                                 <button
@@ -1228,12 +1779,9 @@ export default function PdfStudio({
                                 </button>
                             </div>
 
-                            {/* Active Redactions List */}
                             <div className="space-y-2 flex-1 min-h-0 flex flex-col">
                                 <div className="flex items-center justify-between text-[11px]">
-                                    <span className="text-neutral-400">
-                                        Marked ({redactions.length})
-                                    </span>
+                                    <span className="text-neutral-400">Marked ({redactions.length})</span>
                                     {redactions.length > 0 && (
                                         <button
                                             type="button"
@@ -1248,49 +1796,50 @@ export default function PdfStudio({
                                     {redactions.length === 0 ? (
                                         <p className="text-[11px] text-neutral-600">No redactions marked yet.</p>
                                     ) : (
-                                        redactions.map(r => (
-                                            <div
-                                                key={r.id}
-                                                className="px-2.5 py-1.5 rounded bg-[#141414] flex items-center justify-between gap-2 text-[11px]"
-                                            >
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        const targetIdx = pages.findIndex(p => p.originalPage === r.originalPage)
-                                                        if (targetIdx >= 0) scrollToPage(targetIdx)
-                                                    }}
-                                                    className="truncate text-left text-neutral-300 font-mono flex-1"
+                                        redactions.map(r => {
+                                            const pIdx = pages.findIndex(p => p.key === r.pageKey)
+                                            return (
+                                                <div
+                                                    key={r.id}
+                                                    className="px-2.5 py-1.5 rounded bg-[#141414] flex items-center justify-between gap-2 text-[11px]"
                                                 >
-                                                    p.{r.originalPage} · {r.label || 'Box'}
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setRedactions(prev => prev.filter(x => x.id !== r.id))}
-                                                    className="text-neutral-500 hover:text-red-400 shrink-0"
-                                                >
-                                                    <X size={12} />
-                                                </button>
-                                            </div>
-                                        ))
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { if (pIdx >= 0) scrollToPage(pIdx) }}
+                                                        className="truncate text-left text-neutral-300 font-mono flex-1"
+                                                    >
+                                                        p.{pIdx >= 0 ? pIdx + 1 : '?'} · {r.label || 'Box'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => removeRedaction(r.id)}
+                                                        className="text-neutral-500 hover:text-red-400 shrink-0"
+                                                    >
+                                                        <X size={12} />
+                                                    </button>
+                                                </div>
+                                            )
+                                        })
                                     )}
                                 </div>
                             </div>
 
                             <p className="text-[10px] text-neutral-500 leading-relaxed">
-                                Export will burn redactions into flattened pages so underlying text cannot be copied or recovered.
+                                Export burns redactions into flattened pages so underlying text is permanently destroyed.
                             </p>
                         </>
                     )}
 
+                    {/* ORGANIZE INSPECTOR */}
                     {mode === 'organize' && activePage && (
                         <div className="flex flex-col gap-3.5 flex-1">
-                            {/* Revert to Original Bar + Confirmation */}
-                            <div className="space-y-2">
+                            {/* Revert to Original */}
+                            <div>
                                 {!confirmRevert ? (
                                     <button
                                         type="button"
                                         onClick={() => setConfirmRevert(true)}
-                                        disabled={!doc || (pages.length === doc.numPages && pages.every((p, i) => p.originalPage === i + 1 && p.rotation === 0))}
+                                        disabled={!organizeModified}
                                         className="w-full py-2 px-3 rounded-lg bg-[#141414] hover:bg-[#1c1c1c] disabled:opacity-35 text-xs text-neutral-300 hover:text-white flex items-center justify-center gap-2 transition-none"
                                     >
                                         <Undo2 size={13} />
@@ -1321,7 +1870,7 @@ export default function PdfStudio({
                                 )}
                             </div>
 
-                            {/* Unified Page Actions Card (Print-dialog style targeting) */}
+                            {/* Unified Print-Style Page Actions */}
                             <div className="bg-[#141414] rounded-lg p-3.5 space-y-3">
                                 <div className="flex items-center justify-between">
                                     <span className="text-xs font-medium text-neutral-200 tabular-nums">
@@ -1334,7 +1883,6 @@ export default function PdfStudio({
                                     </span>
                                 </div>
 
-                                {/* Rotate / Duplicate / Delete strip (applies to targeted Pages) */}
                                 <div className="grid grid-cols-4 gap-1.5">
                                     <button
                                         type="button"
@@ -1374,7 +1922,6 @@ export default function PdfStudio({
                                     </button>
                                 </div>
 
-                                {/* Print-dialog style Pages selector */}
                                 <div className="space-y-2 pt-1">
                                     <div className="flex items-center justify-between">
                                         <span className="text-[11px] text-neutral-400">Pages</span>
@@ -1425,45 +1972,377 @@ export default function PdfStudio({
                                         className="w-full bg-[#1b1b1b] focus:bg-[#222] rounded-md px-2.5 py-1.5 text-xs font-mono text-neutral-100 placeholder-neutral-500 focus:outline-none select-text"
                                     />
                                 </div>
-                            </div>
 
-                            {pages.length > 1 && (
                                 <button
                                     type="button"
-                                    onClick={reversePages}
-                                    className="w-full py-2 px-3 rounded-lg bg-[#141414] hover:bg-[#1c1c1c] text-xs text-neutral-300 hover:text-white transition-none"
+                                    onClick={() => void handleExport(pageSelection.indices)}
+                                    disabled={pageSelection.indices.length === 0 || exporting}
+                                    className="w-full py-1.5 px-2.5 rounded bg-[#1c1c1c] hover:bg-[#262626] disabled:opacity-35 text-[11px] text-neutral-200 flex items-center justify-center gap-1.5 transition-none"
                                 >
-                                    Reverse page order
+                                    <Download size={12} />
+                                    <span>Extract {pageSelection.indices.length} {pageSelection.indices.length === 1 ? 'page' : 'pages'} to PDF</span>
                                 </button>
-                            )}
+                            </div>
 
-                            <p className="text-[11px] text-neutral-500 leading-relaxed px-0.5">
-                                Drag page thumbnails on the left to reorder directly.
-                            </p>
+                            {/* Merge & Reverse */}
+                            <div className="space-y-2">
+                                <button
+                                    type="button"
+                                    onClick={() => void handleMergePdf()}
+                                    disabled={mergingPdf}
+                                    className="w-full py-2 px-3 rounded-lg bg-[#141414] hover:bg-[#1c1c1c] text-xs text-neutral-200 flex items-center justify-center gap-2 transition-none"
+                                >
+                                    {mergingPdf ? <Loader2 size={13} className="animate-spin" /> : <FilePlus2 size={13} />}
+                                    <span>Merge another PDF…</span>
+                                </button>
+
+                                {pages.length > 1 && (
+                                    <button
+                                        type="button"
+                                        onClick={reversePages}
+                                        className="w-full py-2 px-3 rounded-lg bg-[#141414] hover:bg-[#1c1c1c] text-xs text-neutral-300 hover:text-white transition-none"
+                                    >
+                                        Reverse page order
+                                    </button>
+                                )}
+                            </div>
                         </div>
                     )}
 
+                    {/* ANNOTATE & SIGN INSPECTOR */}
                     {mode === 'annotate' && (
-                        <div className="space-y-2">
-                            <div className="text-[11px] font-medium text-neutral-400">Annotate & Sign</div>
-                            <p className="text-xs text-neutral-500 leading-relaxed">
-                                Space reserved for signatures, freehand drawing, highlights, text notes, and watermarks.
-                            </p>
+                        <div className="space-y-4">
+                            {/* Drawing / Text / Sign Tool Picker */}
+                            <div className="bg-[#141414] rounded-lg p-3.5 space-y-3">
+                                <div className="text-[11px] font-medium text-neutral-400">Tools</div>
+                                <div className="grid grid-cols-4 gap-1.5">
+                                    {(
+                                        [
+                                            { id: 'pen', label: 'Pen', icon: PenTool },
+                                            { id: 'highlight', label: 'Mark', icon: Highlighter },
+                                            { id: 'text', label: 'Text', icon: Type },
+                                            { id: 'sign', label: 'Sign', icon: Signature },
+                                        ] as const
+                                    ).map(t => {
+                                        const Icon = t.icon
+                                        return (
+                                            <button
+                                                key={t.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    setAnnotateTool(t.id)
+                                                    if (t.id === 'highlight' && !HIGHLIGHT_COLORS.includes(drawColor)) {
+                                                        setDrawColor(HIGHLIGHT_COLORS[0])
+                                                    } else if ((t.id === 'pen' || t.id === 'text') && !PEN_COLORS.includes(drawColor)) {
+                                                        setDrawColor(PEN_COLORS[0])
+                                                    }
+                                                    if (t.id === 'sign' && !pendingSignatureUrl) {
+                                                        setShowSignatureModal(true)
+                                                    }
+                                                }}
+                                                className={`py-2 rounded flex flex-col items-center gap-1 text-[10px] transition-none ${
+                                                    annotateTool === t.id
+                                                        ? 'bg-[#2a2a2a] text-white font-medium'
+                                                        : 'bg-[#1c1c1c] hover:bg-[#242424] text-neutral-400'
+                                                }`}
+                                            >
+                                                <Icon size={14} />
+                                                <span>{t.label}</span>
+                                            </button>
+                                        )
+                                    })}
+                                </div>
+
+                                {(annotateTool === 'pen' || annotateTool === 'highlight' || annotateTool === 'text') && (
+                                    <div className="flex items-center justify-between pt-1">
+                                        <span className="text-[11px] text-neutral-400">Color</span>
+                                        <div className="flex items-center gap-1.5">
+                                            {(annotateTool === 'highlight' ? HIGHLIGHT_COLORS : PEN_COLORS).map(c => (
+                                                <button
+                                                    key={c}
+                                                    type="button"
+                                                    onClick={() => setDrawColor(c)}
+                                                    style={{ backgroundColor: c }}
+                                                    className={`w-5 h-5 rounded-full ${
+                                                        drawColor === c ? 'ring-2 ring-white ring-offset-2 ring-offset-[#141414]' : ''
+                                                    }`}
+                                                />
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {annotateTool === 'text' && (
+                                    <div className="space-y-2 pt-1">
+                                        <input
+                                            type="text"
+                                            value={textNoteDraft}
+                                            onChange={e => setTextNoteDraft(e.target.value)}
+                                            placeholder="Type text, then click on page…"
+                                            className="w-full bg-[#1b1b1b] focus:bg-[#222] rounded-md px-2.5 py-1.5 text-xs text-white placeholder-neutral-500 focus:outline-none select-text"
+                                        />
+                                        <div className="flex items-center justify-between text-[11px] text-neutral-400">
+                                            <span>Size ({textNoteSize}pt)</span>
+                                            <input
+                                                type="range"
+                                                min={10}
+                                                max={32}
+                                                value={textNoteSize}
+                                                onChange={e => setTextNoteSize(Number(e.target.value))}
+                                                className="w-28 accent-blue-400"
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+
+                                {annotateTool === 'sign' && (
+                                    <div className="space-y-2 pt-1">
+                                        {pendingSignatureUrl && (
+                                            <div className="h-14 rounded bg-white p-1.5 flex items-center justify-center">
+                                                <img src={pendingSignatureUrl} alt="Active signature" className="max-h-full max-w-full object-contain" />
+                                            </div>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowSignatureModal(true)}
+                                            className="w-full py-1.5 px-2.5 rounded bg-[#1c1c1c] hover:bg-[#262626] text-[11px] text-neutral-200"
+                                        >
+                                            {pendingSignatureUrl ? 'Change signature…' : 'Create signature…'}
+                                        </button>
+                                        {pendingSignatureUrl && (
+                                            <p className="text-[10px] text-neutral-500">Click anywhere on a page to place, then drag to move or resize.</p>
+                                        )}
+                                    </div>
+                                )}
+
+                                {(strokes.length > 0 || textNotes.length > 0 || signatures.length > 0) && (
+                                    <div className="flex items-center gap-2 pt-1">
+                                        {strokes.length > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setStrokes(prev => prev.slice(0, -1))}
+                                                className="flex-1 py-1.5 rounded bg-[#1c1c1c] hover:bg-[#262626] text-[11px] text-neutral-300"
+                                            >
+                                                Undo stroke
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => { setStrokes([]); setTextNotes([]); setSignatures([]) }}
+                                            className="flex-1 py-1.5 rounded bg-[#1c1c1c] hover:bg-red-500/20 text-[11px] text-neutral-400 hover:text-red-400"
+                                        >
+                                            Clear all
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Watermark Card */}
+                            <div className="bg-[#141414] rounded-lg p-3.5 space-y-2.5">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-xs font-medium text-neutral-200">Watermark</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setWatermark(w => ({ ...w, enabled: !w.enabled }))}
+                                        className={`w-9 h-5 rounded-full relative ${watermark.enabled ? 'bg-blue-600' : 'bg-[#242424]'}`}
+                                    >
+                                        <span
+                                            className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform duration-150 ${
+                                                watermark.enabled ? 'translate-x-4' : 'translate-x-0'
+                                            }`}
+                                        />
+                                    </button>
+                                </div>
+                                {watermark.enabled && (
+                                    <div className="space-y-2 pt-1">
+                                        <input
+                                            type="text"
+                                            value={watermark.text}
+                                            onChange={e => setWatermark(w => ({ ...w, text: e.target.value }))}
+                                            placeholder="Watermark text…"
+                                            className="w-full bg-[#1b1b1b] rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none select-text"
+                                        />
+                                        <div className="flex items-center justify-between text-[11px] text-neutral-400">
+                                            <span>Opacity ({Math.round(watermark.opacity * 100)}%)</span>
+                                            <input
+                                                type="range"
+                                                min={0.05}
+                                                max={0.6}
+                                                step={0.05}
+                                                value={watermark.opacity}
+                                                onChange={e => setWatermark(w => ({ ...w, opacity: Number(e.target.value) }))}
+                                                className="w-28 accent-blue-400"
+                                            />
+                                        </div>
+                                        <div className="flex items-center justify-between text-[11px] text-neutral-400">
+                                            <span>Angle ({watermark.angle}°)</span>
+                                            <input
+                                                type="range"
+                                                min={-60}
+                                                max={60}
+                                                step={5}
+                                                value={watermark.angle}
+                                                onChange={e => setWatermark(w => ({ ...w, angle: Number(e.target.value) }))}
+                                                className="w-28 accent-blue-400"
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Page Numbers Card */}
+                            <div className="bg-[#141414] rounded-lg p-3.5 space-y-2.5">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-xs font-medium text-neutral-200">Page numbers</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setPageNumbers(p => ({ ...p, enabled: !p.enabled }))}
+                                        className={`w-9 h-5 rounded-full relative ${pageNumbers.enabled ? 'bg-blue-600' : 'bg-[#242424]'}`}
+                                    >
+                                        <span
+                                            className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform duration-150 ${
+                                                pageNumbers.enabled ? 'translate-x-4' : 'translate-x-0'
+                                            }`}
+                                        />
+                                    </button>
+                                </div>
+                                {pageNumbers.enabled && (
+                                    <div className="space-y-2 pt-1 text-xs">
+                                        <select
+                                            value={pageNumbers.position}
+                                            onChange={e => setPageNumbers(p => ({ ...p, position: e.target.value as PageNumberPosition }))}
+                                            className="w-full bg-[#1b1b1b] rounded-md px-2.5 py-1.5 text-neutral-200 focus:outline-none"
+                                        >
+                                            <option value="bottom-center">Bottom center</option>
+                                            <option value="bottom-right">Bottom right</option>
+                                            <option value="bottom-left">Bottom left</option>
+                                            <option value="top-center">Top center</option>
+                                            <option value="top-right">Top right</option>
+                                        </select>
+                                        <select
+                                            value={pageNumbers.format}
+                                            onChange={e => setPageNumbers(p => ({ ...p, format: e.target.value as PageNumberFormat }))}
+                                            className="w-full bg-[#1b1b1b] rounded-md px-2.5 py-1.5 text-neutral-200 focus:outline-none"
+                                        >
+                                            <option value="n">1, 2, 3</option>
+                                            <option value="n-of-total">1 / {pages.length}</option>
+                                            <option value="page-n-of-total">Page 1 of {pages.length}</option>
+                                        </select>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     )}
 
+                    {/* PROTECT & OPTIMIZE INSPECTOR */}
                     {mode === 'protect' && (
-                        <div className="space-y-2">
-                            <div className="text-[11px] font-medium text-neutral-400">Protect & Clean</div>
-                            <p className="text-xs text-neutral-500 leading-relaxed">
-                                Space reserved for password encryption, unlocking PDFs, and stripping hidden document metadata.
-                            </p>
+                        <div className="space-y-4">
+                            {/* Compress PDF */}
+                            <div className="bg-[#141414] rounded-lg p-3.5 space-y-2.5">
+                                <div className="text-xs font-medium text-neutral-200">Compress PDF</div>
+                                <div className="grid grid-cols-4 gap-1 bg-[#1b1b1b] p-0.5 rounded-md text-[10px]">
+                                    {(['none', 'low', 'balanced', 'extreme'] as CompressLevel[]).map(lvl => (
+                                        <button
+                                            key={lvl}
+                                            type="button"
+                                            onClick={() => setProtect(p => ({ ...p, compressLevel: lvl }))}
+                                            className={`py-1 rounded capitalize transition-none ${
+                                                protect.compressLevel === lvl
+                                                    ? 'bg-[#2c2c2c] text-white font-medium'
+                                                    : 'text-neutral-400 hover:text-neutral-200'
+                                            }`}
+                                        >
+                                            {lvl}
+                                        </button>
+                                    ))}
+                                </div>
+                                <p className="text-[10px] text-neutral-500">Applied automatically when you click Export PDF.</p>
+                            </div>
+
+                            {/* Password Encrypt (AES-256) */}
+                            <div className="bg-[#141414] rounded-lg p-3.5 space-y-2.5">
+                                <div className="text-xs font-medium text-neutral-200">Password protect (AES-256)</div>
+                                <input
+                                    type="password"
+                                    value={protect.userPassword}
+                                    onChange={e => setProtect(p => ({ ...p, userPassword: e.target.value }))}
+                                    placeholder="Open password (optional)"
+                                    className="w-full bg-[#1b1b1b] focus:bg-[#222] rounded-md px-2.5 py-1.5 text-xs text-white placeholder-neutral-500 focus:outline-none select-text"
+                                />
+                                <input
+                                    type="password"
+                                    value={protect.ownerPassword}
+                                    onChange={e => setProtect(p => ({ ...p, ownerPassword: e.target.value }))}
+                                    placeholder="Owner password (optional)"
+                                    className="w-full bg-[#1b1b1b] focus:bg-[#222] rounded-md px-2.5 py-1.5 text-xs text-white placeholder-neutral-500 focus:outline-none select-text"
+                                />
+                            </div>
+
+                            {/* Privacy & Flatten Toggles */}
+                            <div className="bg-[#141414] rounded-lg p-3.5 space-y-3">
+                                <div className="flex items-center justify-between gap-2">
+                                    <div>
+                                        <div className="text-xs text-neutral-200">Strip metadata</div>
+                                        <div className="text-[10px] text-neutral-500">Clear author, title & creator</div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setProtect(p => ({ ...p, stripMetadata: !p.stripMetadata }))}
+                                        className={`w-9 h-5 rounded-full relative shrink-0 ${protect.stripMetadata ? 'bg-blue-600' : 'bg-[#242424]'}`}
+                                    >
+                                        <span
+                                            className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform duration-150 ${
+                                                protect.stripMetadata ? 'translate-x-4' : 'translate-x-0'
+                                            }`}
+                                        />
+                                    </button>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2">
+                                    <div>
+                                        <div className="text-xs text-neutral-200">Flatten all pages</div>
+                                        <div className="text-[10px] text-neutral-500">Burn every page to non-editable raster</div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setProtect(p => ({ ...p, flattenAll: !p.flattenAll }))}
+                                        className={`w-9 h-5 rounded-full relative shrink-0 ${protect.flattenAll ? 'bg-blue-600' : 'bg-[#242424]'}`}
+                                    >
+                                        <span
+                                            className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform duration-150 ${
+                                                protect.flattenAll ? 'translate-x-4' : 'translate-x-0'
+                                            }`}
+                                        />
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Unlock PDF */}
+                            <div className="bg-[#141414] rounded-lg p-3.5 space-y-2.5">
+                                <div className="text-xs font-medium text-neutral-200">Unlock PDF</div>
+                                <input
+                                    type="password"
+                                    value={unlockPassword}
+                                    onChange={e => setUnlockPassword(e.target.value)}
+                                    placeholder="Current PDF password"
+                                    className="w-full bg-[#1b1b1b] focus:bg-[#222] rounded-md px-2.5 py-1.5 text-xs text-white placeholder-neutral-500 focus:outline-none select-text"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => void handleUnlockPdf()}
+                                    disabled={unlockBusy}
+                                    className="w-full py-1.5 px-2.5 rounded bg-[#1c1c1c] hover:bg-[#262626] text-[11px] text-neutral-200 flex items-center justify-center gap-1.5 transition-none"
+                                >
+                                    {unlockBusy ? <Loader2 size={12} className="animate-spin" /> : <Unlock size={12} />}
+                                    <span>Save unlocked copy…</span>
+                                </button>
+                            </div>
                         </div>
                     )}
                 </aside>
             </div>
 
-            {/* Apple-style floating thumbnail preview that follows the cursor while dragging */}
+            {/* Apple-style floating thumbnail preview while dragging */}
             {dragReorder && (
                 <div
                     ref={dragGhostRef}
@@ -1488,6 +2367,18 @@ export default function PdfStudio({
                         </span>
                     </div>
                 </div>
+            )}
+
+            {/* Signature Creation Modal */}
+            {showSignatureModal && (
+                <SignaturePadModal
+                    onCreate={dataUrl => {
+                        setPendingSignatureUrl(dataUrl)
+                        setAnnotateTool('sign')
+                        setShowSignatureModal(false)
+                    }}
+                    onClose={() => setShowSignatureModal(false)}
+                />
             )}
         </div>
     )

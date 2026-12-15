@@ -13,6 +13,7 @@ pub mod downloader;
 pub mod engine;
 mod exports;
 pub mod metadata;
+pub mod pdf_ops;
 mod preview;
 mod tools;
 pub mod selftest;
@@ -824,6 +825,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             tools::run_tool,
+            pdf_ops::save_pdf_studio,
+            pdf_ops::unlock_pdf_file,
             preview::read_image_preview,
             preview::read_pdf_preview,
             check_dependencies,
