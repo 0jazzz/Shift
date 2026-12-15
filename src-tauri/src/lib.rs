@@ -574,6 +574,13 @@ fn cancel_conversion(task_id: String) -> serde_json::Value {
 }
 
 fn verify_install(name: &str) -> Result<(), String> {
+    if name == "clamav" {
+        return if scanner::status().found {
+            Ok(())
+        } else {
+            Err("ClamAV installation could not be verified".to_string())
+        };
+    }
     if name == "pdf2docx" {
         return find_in_path(&["python3", "python", "py"])
             .and_then(|py| Command::new(py).args(["-c", "import pdf2docx"]).output().ok())
@@ -912,6 +919,7 @@ fn setup_system_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>>
                 }
             }
             "quit" => {
+                scanner::shutdown();
                 app.exit(0);
             }
             _ => {}
@@ -1037,6 +1045,11 @@ pub fn run() {
             open_default_file_manager,
             get_file_size
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                scanner::shutdown();
+            }
+        });
 }
