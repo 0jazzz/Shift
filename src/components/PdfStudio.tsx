@@ -3,8 +3,10 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import PdfScrollbar from './PdfScrollbar'
+import { appliedWebviewPolyfills } from '../pdf/webviewPolyfills'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import polyfilledPdfWorkerUrl from '../pdf/pdfWorker?worker&url'
 import {
     ArrowDown,
     ArrowLeft,
@@ -80,7 +82,9 @@ import {
 import { initialPages, pageHistory } from '../pdf/pageHistory'
 import { createZoomGesture, type Pinch } from '../pdf/zoomGesture'
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
+pdfjsLib.GlobalWorkerOptions.workerSrc = appliedWebviewPolyfills
+    ? polyfilledPdfWorkerUrl
+    : pdfWorkerUrl
 
 const PEN_COLORS = ['#111111', '#dc2626', '#2563eb', '#16a34a', '#9333ea', '#ea580c', '#0891b2', '#ffffff']
 const HIGHLIGHT_COLORS = ['#facc15', '#4ade80', '#f472b6', '#38bdf8', '#fb923c', '#c084fc']
