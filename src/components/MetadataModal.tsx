@@ -1,4 +1,5 @@
 import { memo, useState, useEffect, useMemo, useCallback } from 'react'
+import { describeTag } from './metadataGuide'
 import { X, Save, Disc, Loader2, ChevronDown } from 'lucide-react'
 import { useAppStore } from '../store/appStore'
 
@@ -57,7 +58,7 @@ const READ_ONLY_KEYS = new Set([
 ])
 
 const isReadOnlyKey = (key: string) => {
-    if (READ_ONLY_KEYS.has(key)) return true
+    if (READ_ONLY_KEYS.has(key) || /^ICC-header:/i.test(key)) return true
     if (key === 'SourceFile') return true
     if (key.startsWith('File:')) return true
     if (key.startsWith('System:')) return true
@@ -147,7 +148,6 @@ const AdvancedInput = memo(function AdvancedInput({
     )
 })
 
-const INITIAL_TAG_LIMIT = 35
 
 export default function MetadataModal() {
     const editingTaskId = useAppStore(state => state.editingTaskId)
@@ -165,7 +165,9 @@ export default function MetadataModal() {
     const [isSaving, setIsSaving] = useState(false)
     const [saveMode, setSaveMode] = useState<'original' | 'conversion' | null>(null)
     const [tagSearch, setTagSearch] = useState('')
-    const [showAllTags, setShowAllTags] = useState(false)
+    const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+    const [collapsedResults, setCollapsedResults] = useState<Record<string, boolean>>({})
+    const [editingValue, setEditingValue] = useState<string | null>(null)
 
     const handleClose = useCallback(() => setEditingTask(null), [setEditingTask])
 
@@ -189,7 +191,7 @@ export default function MetadataModal() {
         setMetadata(task.metadata || {})
         setInitialMetadata(task.metadata || {})
         setTagSearch('')
-        setShowAllTags(false)
+        setExpanded({})
 
         window.electron.invoke('readMetadata', task.file.path)
             .then((data: FileMetadata) => {
@@ -237,14 +239,15 @@ export default function MetadataModal() {
                     name,
                     value: metadata[k] || '',
                     readOnly: isReadOnlyKey(k),
+                    ...describeTag(group, name),
                 }
             })
         const search = tagSearch.trim().toLowerCase()
         const filtered = search.length === 0
             ? entries
             : entries.filter(e =>
-                e.key.toLowerCase().includes(search) ||
-                e.group.toLowerCase().includes(search) ||
+                e.key === editingValue || e.key.toLowerCase().includes(search) ||
+                [e.title, e.label, e.hint].some(text => text.toLowerCase().includes(search)) ||
                 e.name.toLowerCase().includes(search) ||
                 e.value.toLowerCase().includes(search),
             )
@@ -255,7 +258,7 @@ export default function MetadataModal() {
             if (g !== 0) return g
             return a.name.localeCompare(b.name)
         })
-    }, [metadata, tagSearch])
+    }, [metadata, tagSearch, editingValue])
 
     if (!task) return null
 
@@ -329,6 +332,8 @@ export default function MetadataModal() {
 
     const handleExtendedChange = (oldKey: string, newKey: string, newValue: string) => {
         if (isReadOnlyKey(oldKey)) return
+        const [group, name] = newKey.includes(':') ? newKey.split(':') : ['General', newKey]
+        setExpanded(prev => ({ ...prev, [describeTag(group, name).section]: true }))
         setMetadata(prev => {
             const next = { ...prev }
             if (oldKey !== newKey) {
@@ -349,6 +354,8 @@ export default function MetadataModal() {
     }
 
     const handleAddTag = () => {
+        setTagSearch('')
+        setExpanded(prev => ({ ...prev, other: true }))
         setMetadata(prev => ({
             ...prev,
             ['NEW_TAG_' + Date.now().toString().slice(-4)]: '',
@@ -368,10 +375,12 @@ export default function MetadataModal() {
         addLog(`METADATA: Marked ${task.file.name} to strip all editable metadata`)
     }
 
-    const visibleTagEntries =
-        showAllTags || tagSearch.trim().length > 0
-            ? allTagEntries
-            : allTagEntries.slice(0, INITIAL_TAG_LIMIT)
+    const groups = new Map<string, typeof allTagEntries>()
+    for (const entry of allTagEntries) {
+        const entries = groups.get(entry.section) ?? []
+        entries.push(entry)
+        groups.set(entry.section, entries)
+    }
 
     const renderField = (label: string, field: string, placeholder: string, multiline = false, readOnly = false) => (
         <AdvancedInput
@@ -618,7 +627,7 @@ export default function MetadataModal() {
                                 <div className="flex flex-col gap-2.5">
                                     <div className="flex items-center justify-between font-mono">
                                         <h3 className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider">
-                                            All Metadata ({allTagEntries.length})
+                                            Metadata details ({allTagEntries.length})
                                         </h3>
                                         <button
                                             type="button"
@@ -631,80 +640,79 @@ export default function MetadataModal() {
                                     <input
                                         type="text"
                                         value={tagSearch}
-                                        onChange={(e) => setTagSearch(e.target.value)}
-                                        placeholder="Filter tags, groups, or values..."
+                                        onChange={e => { setTagSearch(e.target.value); setCollapsedResults({}) }}
+                                        aria-label="Find metadata"
+                                        placeholder="Find a detail, like location, color or camera…"
                                         className="w-full bg-[#151515] focus:bg-[#1c1c1c] rounded-md px-3 py-1.5 text-xs font-mono text-neutral-200 placeholder-neutral-600 focus:outline-none"
                                     />
                                 </div>
 
-                                <div className="space-y-1.5 font-mono">
-                                    {visibleTagEntries.length === 0 ? (
+                                <p className="text-xs text-neutral-400 leading-relaxed">
+                                    Each detail is called a tag. Its technical name tells apps where to find the value.
+                                    You can edit the common fields above without changing these names.
+                                </p>
+                                <div className="space-y-1.5">
+                                    {allTagEntries.length === 0 ? (
                                         <div className="text-center py-4 text-neutral-600 text-xs bg-[#121212] rounded-md">
                                             No matching metadata tags.
                                         </div>
                                     ) : (
-                                        visibleTagEntries.map((entry) => {
-                                            if (entry.readOnly) {
-                                                return (
-                                                    <div
-                                                        key={entry.key}
-                                                        className="flex items-center gap-2 bg-[#131313] rounded px-2.5 py-1.5 text-[11px]"
-                                                    >
-                                                        <span className="w-20 shrink-0 text-[9px] uppercase tracking-wider text-neutral-600 truncate">
-                                                            {entry.group}
-                                                        </span>
-                                                        <span className="w-1/3 shrink-0 text-neutral-400 truncate" title={entry.key}>
-                                                            {entry.key}
-                                                        </span>
-                                                        <span className="flex-1 text-neutral-500 truncate" title={entry.value}>
-                                                            {entry.value}
-                                                        </span>
-                                                        <span className="text-[9px] text-neutral-700 px-1">RO</span>
-                                                    </div>
-                                                )
-                                            }
-
+                                        Array.from(groups).sort(([a], [b]) => {
+                                            const order = ['privacy', 'description', 'camera', 'color', 'media', 'file', 'other']
+                                            return order.indexOf(a) - order.indexOf(b)
+                                        }).map(([id, entries]) => {
+                                            const open = tagSearch.trim() ? !collapsedResults[id] : expanded[id]
                                             return (
-                                                <div key={entry.key} className="flex items-center gap-2">
-                                                    <div className="w-20 shrink-0 text-[9px] uppercase tracking-wider text-neutral-500 truncate">
-                                                        {entry.group}
-                                                    </div>
-                                                    <input
-                                                        type="text"
-                                                        value={entry.key}
-                                                        onChange={(e) => handleExtendedChange(entry.key, e.target.value, entry.value)}
-                                                        className="w-1/3 bg-[#151515] focus:bg-[#1c1c1c] rounded px-2.5 py-1.5 text-[11px] text-neutral-200 focus:outline-none"
-                                                        placeholder="KEY"
-                                                    />
-                                                    <input
-                                                        type="text"
-                                                        value={entry.value}
-                                                        onChange={(e) => handleExtendedChange(entry.key, entry.key, e.target.value)}
-                                                        className="flex-1 bg-[#151515] focus:bg-[#1c1c1c] rounded px-2.5 py-1.5 text-[11px] text-white focus:outline-none"
-                                                        placeholder="Value"
-                                                    />
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleDeleteTag(entry.key)}
-                                                        className="p-1.5 rounded text-neutral-500 hover:text-red-400 hover:bg-red-500/10 transition-none shrink-0"
-                                                        title="Remove Tag"
-                                                    >
-                                                        <X className="w-3.5 h-3.5" />
+                                                <section key={id} className="rounded-lg bg-[#141414]">
+                                                    <button type="button" aria-expanded={!!open}
+                                                        onClick={() => tagSearch.trim()
+                                                            ? setCollapsedResults(prev => ({ ...prev, [id]: open }))
+                                                            : setExpanded(prev => ({ ...prev, [id]: !open }))}
+                                                        className="flex items-center gap-2 w-full text-left px-3 py-2.5 text-xs text-neutral-200 hover:bg-white/5 rounded-lg">
+                                                        <ChevronDown size={14} className={open ? '' : '-rotate-90'} />
+                                                        {entries[0].title}
+                                                        <span className="ml-auto text-neutral-400 tabular-nums">{entries.length}</span>
                                                     </button>
-                                                </div>
+                                                    {open && <div className="px-3 pb-2">
+                                                        <p className="text-xs leading-relaxed text-neutral-400 pb-2">{entries[0].explanation}</p>
+                                                        {entries.map(entry => (
+                                                            <div key={entry.key} className="py-2 border-t border-white/5">
+                                                                <div className="flex items-center gap-2 text-xs text-neutral-200">
+                                                                    {entry.label}
+                                                                    {entry.readOnly && <span className="text-[10px] text-neutral-400">Read only</span>}
+                                                                </div>
+                                                                {entry.hint && <p className="mt-1 text-[11px] text-neutral-400">{entry.hint}</p>}
+                                                                {entry.readOnly ? (
+                                                                    <div className="mt-1 flex flex-wrap gap-x-3 font-mono text-[11px] select-text break-all">
+                                                                        <span className="text-neutral-500">{entry.key}</span>
+                                                                        <span>{entry.value}</span>
+                                                                    </div>
+                                                                ) : (
+                                                                    <div className="mt-1.5 flex items-center gap-2 font-mono text-[11px]">
+                                                                        <input aria-label={entry.label + ' tag name'} defaultValue={entry.key}
+                                                                            onBlur={e => {
+                                                                                const name = e.currentTarget.value.trim()
+                                                                                if (!name || name in metadata || isReadOnlyKey(name)) e.currentTarget.value = entry.key
+                                                                                else handleExtendedChange(entry.key, name, entry.value)
+                                                                            }}
+                                                                            onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
+                                                                            className="w-2/5 bg-[#1c1c1c] rounded px-2 py-1.5 text-neutral-400" />
+                                                                        <input aria-label={entry.label + ' value'} value={entry.value}
+                                                                            onFocus={() => setEditingValue(entry.key)}
+                                                                            onBlur={() => setEditingValue(null)}
+                                                                            onChange={e => handleChange(entry.key, e.target.value)}
+                                                                            className="min-w-0 flex-1 bg-[#1c1c1c] rounded px-2 py-1.5 text-white" placeholder="Value" />
+                                                                        <button type="button" onClick={() => handleDeleteTag(entry.key)}
+                                                                            aria-label={'Remove ' + entry.label} title="Remove tag"
+                                                                            className="p-1.5 rounded text-neutral-500 hover:text-red-400"><X size={14} /></button>
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        ))}
+                                                    </div>}
+                                                </section>
                                             )
                                         })
-                                    )}
-
-                                    {!showAllTags && tagSearch.trim().length === 0 && allTagEntries.length > INITIAL_TAG_LIMIT && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowAllTags(true)}
-                                            className="w-full py-2 mt-1 rounded bg-[#141414] hover:bg-[#1c1c1c] text-neutral-400 hover:text-white text-[11px] flex items-center justify-center gap-1.5 transition-none"
-                                        >
-                                            <ChevronDown className="w-3.5 h-3.5" />
-                                            <span>Show all {allTagEntries.length} tags ({allTagEntries.length - INITIAL_TAG_LIMIT} more)</span>
-                                        </button>
                                     )}
                                 </div>
                             </div>
