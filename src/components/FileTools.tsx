@@ -156,24 +156,35 @@ type ScanItem = {path:string; report?:ScanReport}
 
 export function useScanInbox() {
     const [items,setItems] = useState<ScanItem[]>([])
-    const running = useRef(false)
+    const inFlight = useRef(new Set<string>())
+    const [activePaths, setActivePaths] = useState<Set<string>>(() => new Set())
     const enqueue = useCallback((paths:string[]) => setItems(old => {
         const pending = new Set(old.filter(item=>!item.report).map(item=>item.path))
         const incoming = new Set(paths.filter(path=>!pending.has(path)))
         return [...old.filter(item=>!incoming.has(item.path)), ...Array.from(incoming,path=>({path}))]
     }),[])
-    const next = items.find(item=>!item.report)
     useEffect(()=>{
-        if (!next || running.current) return
-        running.current = true
-        const finish = (report:ScanReport) => {
-            running.current = false
-            setItems(old=>old.map(item=>item===next ? {...item,report} : item))
+        const MAX_CONCURRENT = 4
+        const available = MAX_CONCURRENT - inFlight.current.size
+        if (available <= 0) return
+        const batch = items
+            .filter(item => !item.report && !inFlight.current.has(item.path))
+            .slice(0, available)
+        if (!batch.length) return
+        for (const item of batch) {
+            inFlight.current.add(item.path)
+            const finish = (report:ScanReport) => {
+                inFlight.current.delete(item.path)
+                setActivePaths(new Set(inFlight.current))
+                setItems(old=>old.map(entry=>entry===item ? {...entry,report} : entry))
+            }
+            invoke<ScanReport>('scan_file',{path:item.path}).then(finish, error=>
+                finish({verdict:'incomplete',details:String(error)}))
         }
-        invoke<ScanReport>('scan_file',{path:next.path}).then(finish, error=>
-            finish({verdict:'incomplete',details:String(error)}))
-    },[next])
-    return {items,enqueue,next,clear:()=>setItems(old=>old.filter(item=>!item.report))}
+        setActivePaths(new Set(inFlight.current))
+    },[items])
+    const next = items.find(item=>!item.report)
+    return {items,enqueue,next,activePaths,clear:()=>setItems(old=>old.filter(item=>!item.report))}
 }
 
 export function ScanInbox({inbox}:{inbox:ReturnType<typeof useScanInbox>}) {
@@ -189,7 +200,7 @@ export function ScanInbox({inbox}:{inbox:ReturnType<typeof useScanInbox>}) {
                 const {path,report} = item
                 const label = <span className="truncate text-neutral-200 flex-1" title={path}>{name(path)}</span>
                 if (!report) return <div key={path} className="flex items-center gap-2 bg-[#141414] rounded-lg p-3 text-neutral-400" role="status">
-                    {label}{item===inbox.next ? <><Loader2 size={14} className="motion-safe:animate-spin"/>Scanning…</> : 'Waiting'}
+                    {label}{inbox.activePaths.has(path) ? <><Loader2 size={14} className="motion-safe:animate-spin"/>Scanning…</> : 'Waiting'}
                 </div>
                 return <details key={path} className="bg-[#141414] rounded-lg p-3" open={report.verdict!=='clear'}>
                     <summary className="cursor-pointer flex items-center gap-2">

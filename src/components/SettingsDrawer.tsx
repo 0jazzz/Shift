@@ -356,10 +356,16 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
         if (!window.electron?.invoke) return
         setIsRedownloading(depName)
         setDownloadPercent(0)
+        if (depName === 'clamav') setClamUpdate('Installing ClamAV…')
         try {
-            await window.electron.invoke('downloadDependency', depName)
+            const res = await window.electron.invoke<{ success?: boolean; error?: string }>('downloadDependency', depName)
+            if (depName === 'clamav') {
+                setClamUpdate(res?.error ? String(res.error) : 'Installed & definitions updated')
+            }
             const deps = await window.electron.invoke<DependencyStatus[]>('checkDependencies')
             setDependencies(deps)
+        } catch (e) {
+            if (depName === 'clamav') setClamUpdate(String(e))
         } finally {
             setIsRedownloading(null)
             setDownloadPercent(null)
@@ -626,7 +632,13 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                                 <div className="flex-1 min-w-0">
                                     <div className="text-neutral-300">{dep.name}{['ClamAV','python','pdf2docx'].includes(dep.name) && ' · Optional'}</div>
                                     {dep.name === 'ClamAV' && <div className="text-neutral-400 text-[11px]">
-                                        {dep.found ? clamUpdate || 'Local threat scanner' : 'Install ClamAV and FreshClam with your system package manager.'}
+                                        {isRedownloading === 'clamav'
+                                            ? downloadPercent !== null && downloadPercent >= 99
+                                                ? 'Extracting & downloading virus definitions…'
+                                                : `Downloading ClamAV${downloadPercent !== null ? ` (${downloadPercent}%)` : '…'}`
+                                            : dep.found
+                                              ? clamUpdate || 'Local threat scanner'
+                                              : clamUpdate || 'Optional local threat scanner'}
                                     </div>}
                                     <div className="text-neutral-600 text-[10px] truncate">
                                         {isRedownloading === dep.name.toLowerCase()
@@ -641,8 +653,18 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                                 {dep.name === 'python' || (dep.name === 'pdf2docx' && !dependencies.some(d=>d.name==='python' && d.found)) ? (
                                     <span className="text-[10px] text-neutral-400">{dep.name==='python' ? 'System managed' : 'Uses PDF tools'}</span>
                                 ) : dep.name === 'ClamAV' ? (
-                                    dep.found && <button onClick={updateDefinitions} disabled={clamUpdate==='Updating…'}
-                                        className="text-xs text-blue-300 disabled:opacity-50">Update definitions</button>
+                                    dep.found ? (
+                                        <button onClick={updateDefinitions} disabled={clamUpdate==='Updating…'}
+                                            className="text-xs text-blue-300 disabled:opacity-50">Update definitions</button>
+                                    ) : (
+                                        <button
+                                            onClick={() => handleRedownload('clamav')}
+                                            disabled={isRedownloading === 'clamav'}
+                                            className="text-xs text-blue-300 hover:text-blue-200 disabled:opacity-50"
+                                        >
+                                            {isRedownloading === 'clamav' ? 'Installing…' : 'Install'}
+                                        </button>
+                                    )
                                 ) : <button
                                     onClick={() => handleRedownload(dep.name.toLowerCase())}
                                     disabled={isRedownloading === dep.name.toLowerCase()}

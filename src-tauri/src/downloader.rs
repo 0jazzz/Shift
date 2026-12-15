@@ -125,6 +125,40 @@ fn resolve_imagemagick_windows_url() -> (String, &'static str) {
     )
 }
 
+#[cfg(target_os = "windows")]
+fn resolve_clamav_windows_url() -> (String, &'static str) {
+    let arch_suffix = if cfg!(target_arch = "aarch64") {
+        ".win.arm64.zip"
+    } else {
+        ".win.x64.zip"
+    };
+
+    if let Ok(body) = fetch_text("https://api.github.com/repos/Cisco-Talos/clamav/releases/latest")
+    {
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
+            if let Some(assets) = json.get("assets").and_then(|a| a.as_array()) {
+                for asset in assets {
+                    let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                    if name.ends_with(arch_suffix) && !name.ends_with(".sig") {
+                        if let Some(url) =
+                            asset.get("browser_download_url").and_then(|v| v.as_str())
+                        {
+                            return (url.to_string(), "zip");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let fallback = if cfg!(target_arch = "aarch64") {
+        "https://github.com/Cisco-Talos/clamav/releases/download/clamav-1.5.5/clamav-1.5.5.win.arm64.zip"
+    } else {
+        "https://github.com/Cisco-Talos/clamav/releases/download/clamav-1.5.5/clamav-1.5.5.win.x64.zip"
+    };
+    (fallback.to_string(), "zip")
+}
+
 pub fn download_file(url: &str, destination: &Path) -> Result<(), String> {
     download_file_with_progress(url, destination, |_, _, _| {})
 }
@@ -229,6 +263,80 @@ fn install_windows_exiftool(archive: &Path, dest: &Path) -> Result<(), String> {
     }
     copy_dir_recursive(&runtime, &dest.join("exiftool_files")).map_err(|e| e.to_string())?;
     fs::copy(exe, dest.join("exiftool.exe")).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn find_dir_containing(root: &Path, target_file: &str, depth: usize) -> Option<std::path::PathBuf> {
+    if root.join(target_file).is_file() {
+        return Some(root.to_path_buf());
+    }
+    if depth == 0 {
+        return None;
+    }
+    for entry in fs::read_dir(root).ok()?.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if let Some(found) = find_dir_containing(&p, target_file, depth - 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn install_windows_clamav(archive: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    let dest = crate::scanner::install_dir()
+        .ok_or_else(|| "Could not determine ClamAV install directory".to_string())?;
+    let staging = tempfile::tempdir().map_err(|e| e.to_string())?;
+
+    let tar_ok = Command::new("tar")
+        .arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(staging.path())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .is_ok_and(|s| s.success());
+
+    if !tar_ok {
+        let file = File::open(archive).map_err(|e| e.to_string())?;
+        let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+        zip.extract(staging.path()).map_err(|e| e.to_string())?;
+    }
+
+    let root = find_dir_containing(staging.path(), "clamscan.exe", 3)
+        .ok_or_else(|| "ClamAV archive did not contain clamscan.exe".to_string())?;
+
+    fs::create_dir_all(&dest).map_err(|e| format!("Failed to create ClamAV directory: {e}"))?;
+    for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let src = entry.path();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        // Skip sample configs and docs; keep executables, DLLs, and certs
+        if name_str.eq_ignore_ascii_case("conf_examples")
+            || name_str.eq_ignore_ascii_case("doc")
+            || name_str.eq_ignore_ascii_case("include")
+            || name_str.eq_ignore_ascii_case("lib")
+        {
+            continue;
+        }
+        let target = dest.join(&name);
+        if src.is_dir() {
+            copy_dir_recursive(&src, &target).map_err(|e| e.to_string())?;
+        } else {
+            fs::copy(&src, &target).map_err(|e| e.to_string())?;
+        }
+    }
+
+    crate::scanner::ensure_windows_config(&dest, &dest)?;
+    // Download virus definitions immediately so ClamAV is ready to scan out of the box.
+    crate::scanner::update_definitions_sync()?;
     Ok(())
 }
 
@@ -547,6 +655,16 @@ pub fn handle_download_dependency_with_progress(
                 )
             }
         }
+        "clamav" => {
+            #[cfg(target_os = "windows")]
+            {
+                resolve_clamav_windows_url()
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                (String::new(), "")
+            }
+        }
         _ => return Err(format!("Unknown dependency: {}", dep_name)),
     };
 
@@ -579,6 +697,12 @@ pub fn handle_download_dependency_with_progress(
     #[cfg(windows)]
     if name == "exiftool" {
         return install_windows_exiftool(&temp_file, &bin_dir);
+    }
+    #[cfg(windows)]
+    if name == "clamav" {
+        install_windows_clamav(&temp_file)?;
+        progress(100, 0, 0);
+        return Ok(());
     }
     let extract_result = extract_dependency(&temp_file, &bin_dir);
     let _ = fs::remove_file(&temp_file);
