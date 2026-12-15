@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Eraser, PenTool, Type, Upload, X } from 'lucide-react'
+import { Eraser, PenTool, Trash2, Type, Upload, X } from 'lucide-react'
 
 type SigTab = 'draw' | 'type' | 'upload'
 
@@ -10,35 +10,67 @@ const INK_COLORS = [
     { label: 'Red', value: '#b91c1c' },
 ]
 
+const TYPE_STYLES = [
+    { name: 'Script', font: 'italic 68px cursive' },
+    { name: 'Classic', font: 'italic 68px Georgia, serif' },
+    { name: 'Modern', font: '500 60px sans-serif' },
+    { name: 'Typewriter', font: '54px monospace' },
+]
+
 export default function SignaturePadModal({
     onCreate,
     onClose,
+    history,
+    onKeepDrawing,
+    onDeleteDrawing,
+    initialDelete,
 }: {
-    onCreate: (dataUrl: string) => void
+    onCreate: (dataUrl: string, saveDrawing: boolean) => void
     onClose: () => void
+    history: string[]
+    onKeepDrawing: (dataUrl: string) => boolean
+    onDeleteDrawing: (dataUrl: string) => boolean
+    initialDelete?: string | null
 }) {
     const [tab, setTab] = useState<SigTab>('draw')
     const [inkColor, setInkColor] = useState('#111111')
     const [typedName, setTypedName] = useState('')
     const [uploadedUrl, setUploadedUrl] = useState<string | null>(null)
     const [hasInk, setHasInk] = useState(false)
+    const [typeStyle, setTypeStyle] = useState(0)
 
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const drawingRef = useRef(false)
     const lastPtRef = useRef<{ x: number; y: number } | null>(null)
+    const [historyError, setHistoryError] = useState('')
+    const [confirmDelete, setConfirmDelete] = useState<string | null>(initialDelete ?? null)
+
+    const keepCurrentDrawing = () => {
+        if (!hasInk || !canvasRef.current) return true
+        if (onKeepDrawing(canvasRef.current.toDataURL('image/png'))) {
+            setHistoryError('')
+            return true
+        }
+        setHistoryError('Could not keep this drawing. Free up device storage and try again.')
+        return false
+    }
+
+    const close = () => { if (keepCurrentDrawing()) onClose() }
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 e.preventDefault()
-                onClose()
+                if (confirmDelete) setConfirmDelete(null)
+                else close()
             }
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-    }, [onClose])
+    })
 
     const clearCanvas = () => {
+        if (!keepCurrentDrawing()) return
         const canvas = canvasRef.current
         if (!canvas) return
         const ctx = canvas.getContext('2d')
@@ -92,25 +124,28 @@ export default function SignaturePadModal({
 
     const handleConfirm = () => {
         if (tab === 'draw' && canvasRef.current && hasInk) {
-            onCreate(canvasRef.current.toDataURL('image/png'))
+            if (!keepCurrentDrawing()) return
+            onCreate(canvasRef.current.toDataURL('image/png'), true)
             return
         }
         if (tab === 'type' && typedName.trim()) {
+            if (!keepCurrentDrawing()) return
             const c = document.createElement('canvas')
             c.width = 640
             c.height = 180
             const ctx = c.getContext('2d')
             if (!ctx) return
             ctx.fillStyle = inkColor
-            ctx.font = 'italic 68px Georgia, "Times New Roman", serif'
+            ctx.font = TYPE_STYLES[typeStyle].font
             ctx.textAlign = 'center'
             ctx.textBaseline = 'middle'
-            ctx.fillText(typedName.trim(), c.width / 2, c.height / 2)
-            onCreate(c.toDataURL('image/png'))
+            ctx.fillText(typedName.trim(), c.width / 2, c.height / 2, c.width - 32)
+            onCreate(c.toDataURL('image/png'), false)
             return
         }
         if (tab === 'upload' && uploadedUrl) {
-            onCreate(uploadedUrl)
+            if (!keepCurrentDrawing()) return
+            onCreate(uploadedUrl, false)
         }
     }
 
@@ -122,14 +157,14 @@ export default function SignaturePadModal({
     return createPortal(
         <div
             className="fixed inset-0 z-[12500] bg-black/75 flex items-center justify-center p-4 select-none"
-            onClick={e => { if (e.target === e.currentTarget) onClose() }}
+            onClick={e => { if (e.target === e.currentTarget) close() }}
         >
             <div className="w-full max-w-md bg-[#121212] rounded-xl shadow-2xl overflow-hidden text-neutral-200">
                 <header className="px-4 py-3 bg-[#181818] flex items-center justify-between">
                     <h3 className="text-xs font-medium text-neutral-100">Create signature</h3>
                     <button
                         type="button"
-                        onClick={onClose}
+                        onClick={close}
                         className="p-1 rounded hover:bg-[#262626] text-neutral-400 hover:text-white"
                     >
                         <X size={15} />
@@ -152,7 +187,7 @@ export default function SignaturePadModal({
                                     <button
                                         key={t.id}
                                         type="button"
-                                        onClick={() => setTab(t.id)}
+                                        onClick={() => { if (tab !== 'draw' || t.id === 'draw' || keepCurrentDrawing()) setTab(t.id) }}
                                         className={`px-2.5 py-1 rounded flex items-center gap-1.5 transition-none ${
                                             tab === t.id ? 'bg-[#2a2a2a] text-white' : 'text-neutral-400 hover:text-neutral-200'
                                         }`}
@@ -182,8 +217,7 @@ export default function SignaturePadModal({
                         )}
                     </div>
 
-                    {tab === 'draw' && (
-                        <div className="space-y-2">
+                    <div className="space-y-2" hidden={tab !== 'draw'}>
                             <div className="relative rounded-lg overflow-hidden bg-white">
                                 <canvas
                                     ref={canvasRef}
@@ -208,8 +242,30 @@ export default function SignaturePadModal({
                                 <Eraser size={12} />
                                 <span>Clear pad</span>
                             </button>
+                            {history.length > 0 && <div className="space-y-1.5">
+                                <p className="text-xs text-neutral-400">Previous drawings · select to use again</p>
+                                <div className="max-h-28 overflow-y-auto custom-scrollbar grid grid-cols-2 gap-2 pr-1">
+                                    {history.map((url, index) => <div key={`${index}-${url.slice(-24)}`} className="group relative min-w-0">
+                                    <button type="button" aria-label={`Restore drawing ${index + 1}`} onClick={() => {
+                                        if (!keepCurrentDrawing()) return
+                                        onCreate(url, true)
+                                    }} className="w-full h-12 bg-white rounded p-1 hover:ring-2 hover:ring-neutral-400">
+                                        <img src={url} alt="" className="w-full h-full object-contain" />
+                                    </button>
+                                    <button type="button" aria-label={`Delete drawing ${index + 1}`} title="Delete saved drawing" onClick={() => setConfirmDelete(url)} className="absolute right-1 top-1 p-1 rounded bg-[#202020] text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-[768px]:opacity-100"><Trash2 size={13}/></button>
+                                    </div>)}
+                                </div>
+                            </div>}
+                            {historyError && <p role="alert" className="text-xs text-red-300">{historyError}</p>}
+                            {confirmDelete && <div role="alertdialog" aria-modal="true" aria-labelledby="delete-drawing-title" aria-describedby="delete-drawing-description" className="rounded-lg bg-[#202020] p-3 space-y-2">
+                                <p id="delete-drawing-title" className="text-xs font-medium text-white">Are you sure?</p>
+                                <p id="delete-drawing-description" className="text-xs text-neutral-400">This permanently removes the drawing from your saved signatures and history. Signatures already placed in a PDF stay there.</p>
+                                <div className="flex justify-end gap-2">
+                                    <button type="button" onClick={() => setConfirmDelete(null)} className="px-3 py-1.5 rounded bg-[#303030] text-xs">Cancel</button>
+                                    <button type="button" onClick={() => { if (onDeleteDrawing(confirmDelete)) { if (hasInk && canvasRef.current?.toDataURL('image/png') === confirmDelete) { canvasRef.current.getContext('2d')?.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height); setHasInk(false) } setConfirmDelete(null); setHistoryError('') } else setHistoryError('Could not delete the drawing. Please try again.') }} className="px-3 py-1.5 rounded bg-red-800 hover:bg-red-700 text-xs text-white">Delete</button>
+                                </div>
+                            </div>}
                         </div>
-                    )}
 
                     {tab === 'type' && (
                         <div className="space-y-3">
@@ -220,13 +276,14 @@ export default function SignaturePadModal({
                                 placeholder="Type your full name…"
                                 className="w-full bg-[#1a1a1a] focus:bg-[#222] rounded-md px-3 py-2 text-xs text-white placeholder-neutral-500 focus:outline-none select-text"
                             />
-                            <div className="h-28 rounded-lg bg-white flex items-center justify-center px-4 overflow-hidden">
-                                <span
-                                    style={{ color: inkColor, fontFamily: 'Georgia, "Times New Roman", serif' }}
-                                    className="italic text-3xl truncate"
-                                >
-                                    {typedName.trim() || 'Your Signature'}
-                                </span>
+                            <div className="grid grid-cols-2 gap-2" aria-label="Signature style">
+                                {TYPE_STYLES.map((style, index) => (
+                                    <button key={style.name} type="button" aria-pressed={typeStyle === index} onClick={() => setTypeStyle(index)}
+                                        className={`min-w-0 rounded-lg bg-white px-3 py-2 text-left ${typeStyle === index ? 'ring-2 ring-blue-400' : ''}`}>
+                                        <span className="block truncate text-2xl" style={{ color: inkColor, font: style.font.replace(/\d+px/, '24px') }}>{typedName.trim() || 'Your Signature'}</span>
+                                        <span className="block text-[10px] text-neutral-500 mt-1">{style.name}</span>
+                                    </button>
+                                ))}
                             </div>
                         </div>
                     )}
@@ -260,7 +317,7 @@ export default function SignaturePadModal({
                 <footer className="px-4 py-3 bg-[#161616] flex items-center justify-end gap-2">
                     <button
                         type="button"
-                        onClick={onClose}
+                        onClick={close}
                         className="px-3 py-1.5 rounded bg-[#222] hover:bg-[#2a2a2a] text-xs text-neutral-300"
                     >
                         Cancel

@@ -1,6 +1,8 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState, useReducer } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { open, save } from '@tauri-apps/plugin-dialog'
+import PdfScrollbar from './PdfScrollbar'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import {
@@ -75,6 +77,8 @@ import {
     type TextNoteItem,
     type WatermarkConfig,
 } from '../pdf/types'
+import { initialPages, pageHistory } from '../pdf/pageHistory'
+import { createZoomGesture, type Pinch } from '../pdf/zoomGesture'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -527,10 +531,8 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
     const wrapperRectRef = useRef<DOMRect | null>(null)
     const hoverBoxRef = useRef<HTMLDivElement>(null)
     const hoveredTextRef = useRef<TextItemBox | null>(null)
-    const [dims, setDims] = useState<{ w: number; h: number }>({
-        w: Math.round(612 * 1.25 * zoom),
-        h: Math.round(792 * 1.25 * zoom),
-    })
+    const [base, setBase] = useState({ w: 765, h: 990 })
+    const dims = { w: Math.floor(base.w * zoom), h: Math.floor(base.h * zoom) }
     const [visible, setVisible] = useState(displayIndex < 3)
     const [draftBox, setDraftBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
     const [draftStroke, setDraftStroke] = useState<{ x: number; y: number }[] | null>(null)
@@ -543,7 +545,7 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
         if (!el) return
         const observer = new IntersectionObserver(
             entries => {
-                if (entries[0]?.isIntersecting) setVisible(true)
+                setVisible(!!entries[0]?.isIntersecting)
             },
             { rootMargin: '600px 0px' },
         )
@@ -565,25 +567,34 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
             const viewport = page.getViewport({ scale: 1.25 * zoom, rotation })
             const w = Math.floor(viewport.width)
             const h = Math.floor(viewport.height)
-            setDims(prev => (prev.w === w && prev.h === h ? prev : { w, h }))
+            const natural = page.getViewport({ scale: 1.25, rotation })
+            setBase(prev => prev.w === natural.width && prev.h === natural.height
+                ? prev : { w: natural.width, h: natural.height })
             if (!visible || !canvasRef.current) return
 
-            const canvas = canvasRef.current
+            // Keep the last frame visible until the new scale is fully rendered.
+            const canvas = document.createElement('canvas')
             const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
             canvas.width = Math.max(1, Math.floor(w * dpr))
             canvas.height = Math.max(1, Math.floor(h * dpr))
-            canvas.style.width = `${w}px`
-            canvas.style.height = `${h}px`
             const ctx = canvas.getContext('2d')
             if (!ctx) return
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
             renderTask = page.render({ canvasContext: ctx, viewport, canvas })
             await renderTask.promise
+            const output = canvasRef.current
+            if (cancelled || !output) return
+            output.width = canvas.width
+            output.height = canvas.height
+            output.getContext('2d')?.drawImage(canvas, 0, 0)
         }
 
-        void render().catch(() => { /* ignore cancellation */ })
+        const timer = window.setTimeout(() => {
+            void render().catch(() => { /* ignore cancellation */ })
+        }, canvasRef.current?.hasAttribute('width') ? 100 : 0)
 
         return () => {
+            clearTimeout(timer)
             cancelled = true
             try { renderTask?.cancel() } catch { /* ignore */ }
         }
@@ -932,11 +943,19 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
             const dx = (ev.clientX - startX) / rect.width
             const dy = (ev.clientY - startY) / rect.height
             if (resize) {
-                const nw = Math.max(0.06, Math.min(1 - orig.x, orig.w + dx))
-                const nh = keepAspect
-                    ? Math.max(0.03, Math.min(1 - orig.y, nw * (orig.h / orig.w)))
-                    : Math.max(0.03, Math.min(1 - orig.y, orig.h + dy))
-                onUpdate(orig.x, orig.y, nw, nh)
+                if (keepAspect) {
+                    // Project the pointer onto the diagonal in screen pixels.
+                    const w = orig.w * rect.width
+                    const h = orig.h * rect.height
+                    const scale = 1 + (w * dx * rect.width + h * dy * rect.height) / (w * w + h * h)
+                    const limit = Math.min((1 - orig.x) / orig.w, (1 - orig.y) / orig.h)
+                    const factor = Math.min(limit, Math.max(0.06 / orig.w, scale))
+                    onUpdate(orig.x, orig.y, orig.w * factor, orig.h * factor)
+                } else {
+                    onUpdate(orig.x, orig.y,
+                        Math.min(1 - orig.x, Math.max(0.06, orig.w + dx)),
+                        Math.min(1 - orig.y, Math.max(0.03, orig.h + dy)))
+                }
             } else {
                 onUpdate(
                     Math.max(0, Math.min(1 - orig.w, orig.x + dx)),
@@ -1099,10 +1118,11 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
                 wrapperRectRef.current = null
                 updateHoverOverlay(null)
             }}
+            data-pdf-sheet=""
             style={{ width: dims.w, height: dims.h }}
-            className={`relative bg-white shadow-md rounded-sm shrink-0 overflow-hidden ${cursorClass}`}
+            className={`relative mx-auto bg-white shadow-md rounded-sm shrink-0 overflow-hidden ${cursorClass}`}
         >
-            <canvas ref={canvasRef} className="block" />
+            <canvas ref={canvasRef} className="block w-full h-full" />
 
             {/* Inserted Images Layer */}
             {images.map(imgItem => (
@@ -1351,9 +1371,11 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
                     <img src={sig.dataUrl} alt="Signature" draggable={false} className="w-full h-full object-contain pointer-events-none" />
                     <button
                         type="button"
+                        onPointerDown={e => e.stopPropagation()}
                         onClick={e => { e.stopPropagation(); onRemoveSignature(sig.id) }}
                         title="Remove signature"
-                        className="opacity-0 group-hover:opacity-100 absolute -top-2.5 -right-2.5 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shadow"
+                        aria-label="Remove placed signature"
+                        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 absolute -top-2.5 -right-2.5 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shadow"
                     >
                         <X size={11} />
                     </button>
@@ -1480,8 +1502,11 @@ export default function PdfStudio({
     const [loading, setLoading] = useState(true)
 
     const [mode, setMode] = useState<StudioMode>('organize')
-    const [pages, setPages] = useState<PageItem[]>([])
-    const [activeIndex, setActiveIndex] = useState(0)
+    const [organization, dispatchPages] = useReducer(pageHistory, initialPages)
+    const { pages, index: activeIndex } = organization
+    const setPages = useCallback((update: (pages: PageItem[]) => PageItem[], index?: number) => {
+        dispatchPages({ type: 'edit', update, index })
+    }, [])
     const [zoom, setZoom] = useState(1.0)
 
     // Redaction state
@@ -1518,12 +1543,53 @@ export default function PdfStudio({
     const [pendingImageUrl, setPendingImageUrl] = useState<string | null>(null)
     const [pendingSignatureUrl, setPendingSignatureUrl] = useState<string | null>(null)
     const [showSignatureModal, setShowSignatureModal] = useState(false)
+    const [deleteSignature, setDeleteSignature] = useState<string | null>(null)
+    const [signatureError, setSignatureError] = useState('')
+    const [savedSignatures, setSavedSignatures] = useState<string[]>(() => {
+        try {
+            const value: unknown = JSON.parse(localStorage.getItem('shift.savedSignatures.v1') || '[]')
+            return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item.startsWith('data:image/png;base64,')).slice(0, 20) : []
+        } catch { return [] }
+    })
+    const [drawingHistory, setDrawingHistory] = useState<string[]>(() => {
+        try {
+            const read = (key: string): string[] => {
+                const value: unknown = JSON.parse(localStorage.getItem(key) || '[]')
+                return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item.startsWith('data:image/png;base64,')) : []
+            }
+            return Array.from(new Set([...read('shift.signatureDrawings.v1'), ...read('shift.savedSignatures.v1')]))
+        } catch { return [] }
+    })
+    const keepDrawing = (url: string) => {
+        const next = [url, ...drawingHistory.filter(item => item !== url)]
+        try {
+            localStorage.setItem('shift.signatureDrawings.v1', JSON.stringify(next))
+            setDrawingHistory(next)
+            return true
+        } catch { return false }
+    }
+    const updateSavedSignatures = (next: string[]) => {
+        try {
+            localStorage.setItem('shift.savedSignatures.v1', JSON.stringify(next))
+            setSavedSignatures(next)
+            setSignatureError('')
+        } catch { setSignatureError('Could not save signatures on this device. Free up storage and try again.') }
+    }
     const [confirmAnnotateRevert, setConfirmAnnotateRevert] = useState(false)
-    const [annotations, setAnnotations] = useState<AnnotationSnapshot>(EMPTY_ANNOTATIONS)
+    const [history, updateHistory] = useReducer((state: { current: AnnotationSnapshot; undo: AnnotationSnapshot[]; redo: AnnotationSnapshot[] }, action: { type: 'reset' | 'snapshot' | 'undo' | 'redo' } | { type: 'set' | 'commit'; update: (current: AnnotationSnapshot) => AnnotationSnapshot }) => {
+        switch (action.type) {
+            case 'reset': return { current: EMPTY_ANNOTATIONS, undo: [], redo: [] }
+            case 'snapshot': return { ...state, undo: [...state.undo.slice(-59), state.current], redo: [] }
+            case 'commit': return { current: action.update(state.current), undo: [...state.undo.slice(-59), state.current], redo: [] }
+            case 'set': return { ...state, current: action.update(state.current) }
+            case 'undo': return state.undo.length ? { current: state.undo[state.undo.length - 1], undo: state.undo.slice(0, -1), redo: [...state.redo.slice(-59), state.current] } : state
+            case 'redo': return state.redo.length ? { current: state.redo[state.redo.length - 1], undo: [...state.undo.slice(-59), state.current], redo: state.redo.slice(0, -1) } : state
+        }
+    }, { current: EMPTY_ANNOTATIONS, undo: [], redo: [] })
+    const { current: annotations, undo: undoStack, redo: redoStack } = history
+    const setAnnotations = useCallback((update: (current: AnnotationSnapshot) => AnnotationSnapshot) => updateHistory({ type: 'set', update }), [])
     const annotationsRef = useRef<AnnotationSnapshot>(EMPTY_ANNOTATIONS)
     annotationsRef.current = annotations
-    const [undoStack, setUndoStack] = useState<AnnotationSnapshot[]>([])
-    const [redoStack, setRedoStack] = useState<AnnotationSnapshot[]>([])
     const { strokes, shapes, textNotes, stickyNotes, stamps, images, signatures } = annotations
     const [watermark, setWatermark] = useState<WatermarkConfig>({
         enabled: false,
@@ -1576,14 +1642,11 @@ export default function PdfStudio({
         let cancelled = false
         setLoading(true)
         setLoadError(null)
-        setPages([])
+        dispatchPages({ type: 'open', pages: [] })
         setTextIndex([])
         setRedactions([])
-        setAnnotations(EMPTY_ANNOTATIONS)
-        setUndoStack([])
-        setRedoStack([])
+        updateHistory({ type: 'reset' })
         setConfirmAnnotateRevert(false)
-        setActiveIndex(0)
         setExportNotice(null)
 
         const run = async () => {
@@ -1595,14 +1658,14 @@ export default function PdfStudio({
             const nextMap = new Map<string, PdfSourceDoc>([['primary', source]])
             sourcesRef.current = nextMap
             setSources(nextMap)
-            setPages(
-                Array.from({ length: source.pdfjsDoc.numPages }, (_, i) => ({
+            dispatchPages({ type: 'open',
+                pages: Array.from({ length: source.pdfjsDoc.numPages }, (_, i) => ({
                     key: `primary-${i + 1}`,
                     sourceId: 'primary',
                     originalPage: i + 1,
                     rotation: 0,
                 })),
-            )
+            })
             // Unblock first paint immediately — text indexing is deferred until Redact mode is opened
             setLoading(false)
         }
@@ -1650,10 +1713,80 @@ export default function PdfStudio({
     }, [])
 
     const scrollToPage = useCallback((idx: number) => {
-        setActiveIndex(idx)
+        dispatchPages({ type: 'navigate', index: idx })
         const el = pageElsRef.current.get(idx)
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }, [])
+
+    // Preserve the reading position as all sheet sizes change together.
+    const anchor = useRef<{ page: HTMLElement; x: number; y: number; left: number; top: number } | null>(null)
+    const changeZoom = (next: number, clientX?: number, clientY?: number) => {
+        if (next === zoom) return
+        const view = centerScrollRef.current?.getBoundingClientRect()
+        const hovered = clientX != null && clientY != null
+            ? document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>('[data-pdf-sheet]')
+            : null
+        const page = hovered ?? pageElsRef.current.get(activeIndex)
+        if (view && page) {
+            const rect = page.getBoundingClientRect()
+            const left = clientX ?? view.left + view.width / 2
+            const top = clientY ?? view.top + view.height / 2
+            anchor.current = { page, left, top,
+                x: (left - rect.left) / rect.width,
+                y: (top - rect.top) / rect.height,
+            }
+        }
+        setZoom(next)
+    }
+    const zoomState = useRef({ zoom, changeZoom })
+    useLayoutEffect(() => { zoomState.current = { zoom, changeZoom } })
+    useEffect(() => {
+        const view = centerScrollRef.current
+        if (!view || showSignatureModal) return
+        const gesture = createZoomGesture()
+        let disposed = false
+        const magnify = (factor: number, x: number, y: number) => {
+            if (disposed || !view.contains(document.elementFromPoint(x, y))) return
+            const current = zoomState.current
+            const next = Math.min(2.2, Math.max(0.5, current.zoom * factor))
+            current.changeZoom(next, x, y)
+            current.zoom = next
+        }
+        const wheel = (event: WheelEvent) => {
+            const action = gesture.wheel(event.ctrlKey || event.metaKey, performance.now())
+            if (action === 'scroll') return
+            event.preventDefault()
+            if (action === 'ignore') return
+            const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1
+            const delta = Math.max(-100, Math.min(100, event.deltaY * unit))
+            magnify(Math.exp(-delta * 0.0012), event.clientX, event.clientY)
+        }
+        view.addEventListener('wheel', wheel, { passive: false, capture: true })
+        window.addEventListener('blur', gesture.reset)
+        const unsubscribe = '__TAURI_INTERNALS__' in window
+            ? listen<Pinch>('pdf-pinch', ({ payload }) => {
+                if (payload[0] === 'begin' && !view.contains(document.elementFromPoint(payload[2], payload[3]))) return
+                const step = gesture.pinch(payload, performance.now())
+                if (step) magnify(step.factor, step.x, step.y)
+            })
+                .catch(() => undefined)
+            : undefined
+        return () => {
+            disposed = true
+            view.removeEventListener('wheel', wheel, true)
+            window.removeEventListener('blur', gesture.reset)
+            void unsubscribe?.then(stop => stop?.())
+        }
+    }, [showSignatureModal])
+    useLayoutEffect(() => {
+        const point = anchor.current
+        anchor.current = null
+        const container = centerScrollRef.current
+        if (!point || !container) return
+        const rect = point.page.getBoundingClientRect()
+        container.scrollBy(rect.left + rect.width * point.x - point.left,
+            rect.top + rect.height * point.y - point.top)
+    }, [zoom])
 
     const scrollRafRef = useRef<number | null>(null)
     const handleCenterScroll = useCallback(() => {
@@ -1668,14 +1801,13 @@ export default function PdfStudio({
             let bestDist = Infinity
             pageElsRef.current.forEach((el, idx) => {
                 const rect = el.getBoundingClientRect()
-                const center = rect.top + rect.height / 2
-                const dist = Math.abs(center - midY)
+                const dist = Math.max(rect.top - midY, midY - rect.bottom, 0)
                 if (dist < bestDist) {
                     bestDist = dist
                     bestIdx = idx
                 }
             })
-            setActiveIndex(curr => (curr === bestIdx ? curr : bestIdx))
+            dispatchPages({ type: 'navigate', index: bestIdx })
         })
     }, [])
 
@@ -1770,42 +1902,23 @@ export default function PdfStudio({
     }, [])
 
     // Annotate history + handlers (full multi-step Undo / Redo + Revert to Original)
-    const pushUndoSnapshot = useCallback((snap: AnnotationSnapshot) => {
-        setUndoStack(prev => [...prev.slice(-59), snap])
-        setRedoStack([])
-    }, [])
-
     const commitAnnotations = useCallback(
         (updater: (prev: AnnotationSnapshot) => AnnotationSnapshot) => {
-            const current = annotationsRef.current
-            pushUndoSnapshot(current)
-            setAnnotations(updater(current))
+            updateHistory({ type: 'commit', update: updater })
         },
-        [pushUndoSnapshot],
+        [],
     )
 
     const snapshotBeforeDrag = useCallback(() => {
-        pushUndoSnapshot(annotationsRef.current)
-    }, [pushUndoSnapshot])
+        updateHistory({ type: 'snapshot' })
+    }, [])
 
     const undoAnnotations = useCallback(() => {
-        setUndoStack(prev => {
-            if (prev.length === 0) return prev
-            const previous = prev[prev.length - 1]
-            setRedoStack(r => [...r.slice(-59), annotationsRef.current])
-            setAnnotations(previous)
-            return prev.slice(0, -1)
-        })
+        updateHistory({ type: 'undo' })
     }, [])
 
     const redoAnnotations = useCallback(() => {
-        setRedoStack(prev => {
-            if (prev.length === 0) return prev
-            const next = prev[prev.length - 1]
-            setUndoStack(u => [...u.slice(-59), annotationsRef.current])
-            setAnnotations(next)
-            return prev.slice(0, -1)
-        })
+        updateHistory({ type: 'redo' })
     }, [])
 
     const revertAnnotationsToOriginal = useCallback(() => {
@@ -1818,17 +1931,32 @@ export default function PdfStudio({
             annotationsRef.current.images.length > 0 ||
             annotationsRef.current.signatures.length > 0
         if (hasItems) {
-            pushUndoSnapshot(annotationsRef.current)
-            setAnnotations(EMPTY_ANNOTATIONS)
+            updateHistory({ type: 'commit', update: () => EMPTY_ANNOTATIONS })
         }
         setWatermark(w => ({ ...w, enabled: false }))
         setPageNumbers(p => ({ ...p, enabled: false }))
         setConfirmAnnotateRevert(false)
-    }, [pushUndoSnapshot])
+    }, [])
 
-    // Keyboard shortcuts: Ctrl+Z (Undo) and Ctrl+Shift+Z / Ctrl+Y (Redo) in Annotate mode
+    // Keep the selected sheet in view after structural changes, without
+    // moving the viewport for edits that leave the sheet in place.
+    const previousPages = useRef({ pages, activeIndex })
     useEffect(() => {
-        if (mode !== 'annotate') return
+        const previous = previousPages.current
+        previousPages.current = { pages, activeIndex }
+        if (!previous.pages.length || previous.pages === pages) return
+        if (previous.activeIndex === activeIndex && previous.pages[activeIndex]?.key === activePage?.key) return
+        pageElsRef.current.get(activeIndex)?.scrollIntoView({ block: 'start', inline: 'nearest' })
+    }, [pages, activeIndex, activePage])
+
+    useEffect(() => {
+        if (!dragReorder) {
+            railRef.current?.querySelector(`[data-page-idx="${activeIndex}"]`)?.scrollIntoView({ block: 'nearest' })
+        }
+    }, [activeIndex, dragReorder])
+
+    useEffect(() => {
+        if (showSignatureModal || dragReorder || (mode !== 'annotate' && mode !== 'organize')) return
         const onKeyDown = (e: KeyboardEvent) => {
             const tag = (e.target as HTMLElement | null)?.tagName
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
@@ -1837,15 +1965,17 @@ export default function PdfStudio({
             const k = e.key.toLowerCase()
             if (k === 'z' && !e.shiftKey) {
                 e.preventDefault()
-                undoAnnotations()
+                if (mode === 'organize') dispatchPages({ type: 'undo' })
+                else undoAnnotations()
             } else if ((k === 'z' && e.shiftKey) || k === 'y') {
                 e.preventDefault()
-                redoAnnotations()
+                if (mode === 'organize') dispatchPages({ type: 'redo' })
+                else redoAnnotations()
             }
         }
         window.addEventListener('keydown', onKeyDown)
         return () => window.removeEventListener('keydown', onKeyDown)
-    }, [mode, undoAnnotations, redoAnnotations])
+    }, [mode, showSignatureModal, dragReorder, undoAnnotations, redoAnnotations])
 
     const addStroke = useCallback((stroke: StrokeItem) => {
         commitAnnotations(prev => ({ ...prev, strokes: [...prev.strokes, stroke] }))
@@ -2008,32 +2138,29 @@ export default function PdfStudio({
             const copy = prev.slice()
             const [item] = copy.splice(idx, 1)
             copy.splice(nextIdx, 0, item)
-            setActiveIndex(nextIdx)
             return copy
-        })
+        }, idx + delta)
     }, [])
     const deletePage = useCallback((idx: number) => {
         setPages(prev => {
             if (prev.length <= 1) return prev
-            setActiveIndex(curr => Math.min(curr, prev.length - 2))
             return prev.filter((_, i) => i !== idx)
         })
     }, [])
     const reversePages = () => {
         setPages(prev => prev.slice().reverse())
-        setActiveIndex(curr => Math.max(0, pages.length - 1 - curr))
     }
     const resetOrganize = () => {
         if (!primarySource) return
-        setPages(
+        setPages(() =>
             Array.from({ length: primarySource.pdfjsDoc.numPages }, (_, i) => ({
                 key: `primary-${i + 1}`,
                 sourceId: 'primary',
                 originalPage: i + 1,
                 rotation: 0,
             })),
+            0,
         )
-        setActiveIndex(0)
         setConfirmRevert(false)
     }
 
@@ -2087,9 +2214,11 @@ export default function PdfStudio({
         )
     }
 
+    const duplicateBatch = useRef(0)
     const applyDuplicateSelection = () => {
         if (pageSelection.indices.length === 0) return
         const targetSet = new Set(pageSelection.indices)
+        const batch = ++duplicateBatch.current
         setPages(prev => {
             const next: PageItem[] = []
             prev.forEach((p, i) => {
@@ -2097,7 +2226,7 @@ export default function PdfStudio({
                 if (targetSet.has(i)) {
                     next.push({
                         ...p,
-                        key: `${p.sourceId}-${p.originalPage}-dup-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                        key: `dup-${batch}-${i}`,
                     })
                 }
             })
@@ -2110,7 +2239,6 @@ export default function PdfStudio({
         const targetSet = new Set(pageSelection.indices)
         setPages(prev => {
             const remaining = prev.filter((_, i) => !targetSet.has(i))
-            setActiveIndex(curr => Math.min(curr, Math.max(0, remaining.length - 1)))
             return remaining
         })
     }
@@ -2189,14 +2317,13 @@ export default function PdfStudio({
             window.removeEventListener('pointercancel', onUp)
             window.removeEventListener('blur', onUp)
             setDragReorder(null)
-            if (!active || currentOver === fromIdx) return
+            if (!active || currentOver === fromIdx || ev?.type !== 'pointerup') return
             setPages(prev => {
                 const copy = prev.slice()
                 const [moved] = copy.splice(fromIdx, 1)
                 copy.splice(currentOver, 0, moved)
                 return copy
-            })
-            setActiveIndex(currentOver)
+            }, currentOver)
         }
 
         window.addEventListener('pointermove', onMove)
@@ -2538,7 +2665,24 @@ export default function PdfStudio({
                         <>
                             <StudioFileName text={primarySource.name} />
                             <span className="text-[11px] font-mono text-neutral-500 tabular-nums shrink-0">
-                                {activeIndex + 1} / {pages.length}
+                                <input key={activeIndex} aria-label="Go to page" title="Go to page (Enter)"
+                                    defaultValue={activeIndex + 1} inputMode="numeric"
+                                    style={{ width: `${Math.max(2, String(pages.length).length)}ch` }}
+                                    className="bg-transparent text-right text-neutral-300 hover:bg-neutral-800 focus:bg-neutral-800"
+                                    onFocus={e => e.currentTarget.select()}
+                                    onBlur={e => { e.currentTarget.value = String(activeIndex + 1) }}
+                                    onKeyDown={e => {
+                                        if (e.key === 'Escape') e.currentTarget.blur()
+                                        if (e.key !== 'Enter') return
+                                        const page = Number(e.currentTarget.value)
+                                        if (!Number.isInteger(page) || page < 1 || page > pages.length) {
+                                            e.currentTarget.select()
+                                            return
+                                        }
+                                        e.currentTarget.blur()
+                                        scrollToPage(page - 1)
+                                    }}
+                                /> / {pages.length}
                             </span>
                         </>
                     )}
@@ -2546,7 +2690,7 @@ export default function PdfStudio({
                     <div className="hidden sm:flex items-center gap-0.5 bg-[#161616] rounded p-0.5 font-mono text-[11px]">
                         <button
                             type="button"
-                            onClick={() => setZoom(z => Math.max(0.5, +(z - 0.15).toFixed(2)))}
+                            onClick={() => changeZoom(Math.max(0.5, +(zoom - 0.15).toFixed(2)))}
                             className="p-1 rounded hover:bg-[#242424] text-neutral-400 hover:text-white"
                             title="Zoom out"
                         >
@@ -2554,7 +2698,7 @@ export default function PdfStudio({
                         </button>
                         <button
                             type="button"
-                            onClick={() => setZoom(1)}
+                            onClick={() => changeZoom(1)}
                             className="px-1.5 text-neutral-300 tabular-nums hover:text-white"
                             title="Reset zoom"
                         >
@@ -2562,7 +2706,7 @@ export default function PdfStudio({
                         </button>
                         <button
                             type="button"
-                            onClick={() => setZoom(z => Math.min(2.2, +(z + 0.15).toFixed(2)))}
+                            onClick={() => changeZoom(Math.min(2.2, +(zoom + 0.15).toFixed(2)))}
                             className="p-1 rounded hover:bg-[#242424] text-neutral-400 hover:text-white"
                             title="Zoom in"
                         >
@@ -2585,7 +2729,8 @@ export default function PdfStudio({
             {/* 3-Pane Body */}
             <div className="flex-1 min-h-0 flex overflow-hidden">
                 {/* Left Pane: Page Thumbnails */}
-                <aside ref={railRef} className="w-44 shrink-0 bg-[#0c0c0c] overflow-y-auto custom-scrollbar p-3 space-y-2.5">
+                <div className="pdf-scrollbar-container w-44 shrink-0">
+                <aside ref={railRef} className="h-full bg-[#0c0c0c] overflow-y-auto pdf-scrollbar p-3 space-y-3">
                     {pages.map((pageItem, idx) => {
                         const src = sources.get(pageItem.sourceId)
                         if (!src) return null
@@ -2618,12 +2763,15 @@ export default function PdfStudio({
                         )
                     })}
                 </aside>
+                <PdfScrollbar target={railRef} />
+                </div>
 
                 {/* Center Pane: Continuous Scrollable PDF Document */}
+                <div className="pdf-scrollbar-container flex-1 min-w-0">
                 <main
                     ref={centerScrollRef}
                     onScroll={handleCenterScroll}
-                    className="flex-1 min-w-0 bg-[#080808] overflow-auto custom-scrollbar flex flex-col items-center gap-6 p-6 pb-12"
+                    className="h-full min-w-0 bg-[#080808] overflow-auto pdf-scrollbar flex flex-col items-start gap-6 p-6 pb-12"
                 >
                     {loading ? (
                         <div className="my-auto flex flex-col items-center gap-3 text-neutral-500 font-mono text-xs">
@@ -2693,6 +2841,8 @@ export default function PdfStudio({
                         })
                     )}
                 </main>
+                <PdfScrollbar target={centerScrollRef} />
+                </div>
 
                 {/* Right Pane: Contextual Tool Inspector */}
                 <aside className="w-72 shrink-0 bg-[#0e0e0e] overflow-y-auto custom-scrollbar p-4 flex flex-col gap-4">
@@ -2858,6 +3008,18 @@ export default function PdfStudio({
                     {/* ORGANIZE INSPECTOR */}
                     {mode === 'organize' && activePage && (
                         <div className="flex flex-col gap-3.5 flex-1">
+                            <div className="grid grid-cols-2 gap-1.5">
+                                {(['undo', 'redo'] as const).map(type => (
+                                    <button key={type} type="button"
+                                        disabled={!organization[type].length}
+                                        onClick={() => dispatchPages({ type })}
+                                        title={type === 'undo' ? 'Undo (Ctrl+Z)' : 'Redo (Ctrl+Shift+Z)'}
+                                        className="py-1.5 rounded-lg bg-[#141414] hover:bg-[#1c1c1c] disabled:opacity-35 text-xs flex items-center justify-center gap-1.5">
+                                        {type === 'undo' ? <><Undo2 size={13} /> Undo</> : <><Redo2 size={13} /> Redo</>}
+                                        {!!organization[type].length && <span className="text-[10px] font-mono text-neutral-500">({organization[type].length})</span>}
+                                    </button>
+                                ))}
+                            </div>
                             {/* Revert to Original */}
                             <div>
                                 {!confirmRevert ? (
@@ -3129,7 +3291,6 @@ export default function PdfStudio({
                                             { id: 'sticky', label: 'Note', icon: MessageSquare },
                                             { id: 'stamp', label: 'Stamp', icon: Stamp },
                                             { id: 'image', label: 'Image', icon: ImagePlus },
-                                            { id: 'sign', label: 'Sign', icon: Signature },
                                         ] as const
                                     ).map(t => {
                                         const Icon = t.icon
@@ -3149,9 +3310,6 @@ export default function PdfStudio({
                                                         }
                                                         if (strokeWidth > 14) setStrokeWidth(3)
                                                         if (drawOpacity < 0.5) setDrawOpacity(0.95)
-                                                    }
-                                                    if (t.id === 'sign' && !pendingSignatureUrl) {
-                                                        setShowSignatureModal(true)
                                                     }
                                                     if (t.id === 'image' && !pendingImageUrl) {
                                                         void handlePickInsertImage()
@@ -3476,26 +3634,6 @@ export default function PdfStudio({
                                     </div>
                                 )}
 
-                                {/* Signature Controls */}
-                                {annotateTool === 'sign' && (
-                                    <div className="space-y-2 pt-1">
-                                        {pendingSignatureUrl && (
-                                            <div className="h-14 rounded bg-white p-1.5 flex items-center justify-center">
-                                                <img src={pendingSignatureUrl} alt="Active signature" className="max-h-full max-w-full object-contain" />
-                                            </div>
-                                        )}
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowSignatureModal(true)}
-                                            className="w-full py-1.5 px-2.5 rounded bg-[#1c1c1c] hover:bg-[#262626] text-[11px] text-neutral-200"
-                                        >
-                                            {pendingSignatureUrl ? 'Change signature…' : 'Create signature…'}
-                                        </button>
-                                        {pendingSignatureUrl && (
-                                            <p className="text-[10px] text-neutral-500">Click anywhere on a page to place, then drag to move or resize.</p>
-                                        )}
-                                    </div>
-                                )}
                             </div>
 
                             {/* Watermark Card */}
@@ -3592,6 +3730,29 @@ export default function PdfStudio({
                                     </div>
                                 )}
                             </div>
+                        </div>
+                    )}
+
+                    {mode === 'annotate' && (
+                        <div className="bg-[#141414] rounded-lg p-3.5 mt-4 space-y-2.5">
+                            <div className="flex items-center gap-2 text-xs font-medium text-neutral-200"><Signature size={14} /> Signatures</div>
+                            <button type="button" onClick={() => { setDeleteSignature(null); setShowSignatureModal(true) }} className="w-full py-2 rounded bg-[#222] hover:bg-[#2b2b2b] text-xs text-neutral-200">Create signature…</button>
+                            {savedSignatures.length > 0 && <div className="space-y-2 max-h-40 overflow-y-auto custom-scrollbar pr-1">
+                                <p className="text-[10px] text-neutral-400">Saved on this device</p>
+                                {savedSignatures.map((url, index) => <div key={`${index}-${url.slice(-24)}`} className="group flex items-center gap-2">
+                                    <button type="button" onClick={() => { setPendingSignatureUrl(url); setAnnotateTool('sign') }} aria-label={`Use saved signature ${index + 1}`} aria-pressed={annotateTool === 'sign' && pendingSignatureUrl === url} className={`flex-1 h-12 bg-white rounded p-1 ${annotateTool === 'sign' && pendingSignatureUrl === url ? 'ring-2 ring-blue-400' : ''}`}>
+                                        <img src={url} alt="" className="w-full h-full object-contain" />
+                                    </button>
+                                    <button type="button" title="Hide signature from this list" aria-label={`Hide signature ${index + 1}`} onClick={() => { if (!keepDrawing(url)) { setSignatureError('Could not preserve this drawing. Free up device storage and try again.'); return } updateSavedSignatures(savedSignatures.filter((_, i) => i !== index)); if (pendingSignatureUrl === url) { setPendingSignatureUrl(null); setAnnotateTool('select') } }} className="p-2 rounded text-neutral-400 hover:text-white hover:bg-[#262626] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-[768px]:opacity-100"><X size={14}/></button>
+                                    <button type="button" title="Delete signature permanently" aria-label={`Delete saved signature ${index + 1}`} onClick={() => { setDeleteSignature(url); setShowSignatureModal(true) }} className="p-2 rounded text-neutral-400 hover:text-red-300 hover:bg-[#262626] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-[768px]:opacity-100"><Trash2 size={14}/></button>
+                                </div>)}
+                            </div>}
+                            {signatureError && <p role="alert" className="text-xs text-red-300">{signatureError}</p>}
+                            {pendingSignatureUrl && <div className="space-y-2">
+                                {!savedSignatures.includes(pendingSignatureUrl) && <div className="group flex items-center gap-2"><div className="flex-1 h-12 rounded bg-white p-1"><img src={pendingSignatureUrl} alt="Selected signature" className="w-full h-full object-contain"/></div><button type="button" aria-label="Hide selected signature" title="Hide selected signature" onClick={() => { setPendingSignatureUrl(null); setAnnotateTool('select') }} className="p-2 rounded text-neutral-400 hover:text-white hover:bg-[#262626] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-[768px]:opacity-100"><X size={14}/></button></div>}
+                                <button type="button" onClick={() => setAnnotateTool('sign')} aria-pressed={annotateTool === 'sign'} className={`w-full py-2 rounded text-xs ${annotateTool === 'sign' ? 'bg-blue-900/40 text-blue-200' : 'bg-[#222] text-neutral-200'}`}>Place signature</button>
+                                {annotateTool === 'sign' && <p className="text-[11px] text-neutral-400">Click a page to place it. Drag to move or resize.</p>}
+                            </div>}
                         </div>
                     )}
 
@@ -3732,7 +3893,37 @@ export default function PdfStudio({
             {/* Signature Creation Modal */}
             {showSignatureModal && (
                 <SignaturePadModal
-                    onCreate={dataUrl => {
+                    history={drawingHistory}
+                    initialDelete={deleteSignature}
+                    onKeepDrawing={keepDrawing}
+                    onDeleteDrawing={url => {
+                        const oldHistory = localStorage.getItem('shift.signatureDrawings.v1')
+                        const oldSaved = localStorage.getItem('shift.savedSignatures.v1')
+                        const nextHistory = drawingHistory.filter(item => item !== url)
+                        const nextSaved = savedSignatures.filter(item => item !== url)
+                        try {
+                            localStorage.setItem('shift.signatureDrawings.v1', JSON.stringify(nextHistory))
+                            localStorage.setItem('shift.savedSignatures.v1', JSON.stringify(nextSaved))
+                        } catch {
+                            try {
+                                if (oldHistory === null) localStorage.removeItem('shift.signatureDrawings.v1')
+                                else localStorage.setItem('shift.signatureDrawings.v1', oldHistory)
+                                if (oldSaved === null) localStorage.removeItem('shift.savedSignatures.v1')
+                                else localStorage.setItem('shift.savedSignatures.v1', oldSaved)
+                            } catch { /* Storage may be unavailable. */ }
+                            return false
+                        }
+                        setDrawingHistory(nextHistory)
+                        setSavedSignatures(nextSaved)
+                        if (pendingSignatureUrl === url) { setPendingSignatureUrl(null); setAnnotateTool('select') }
+                        return true
+                    }}
+                    onCreate={(dataUrl, saveDrawing) => {
+                        if (saveDrawing) {
+                            if (savedSignatures.includes(dataUrl)) setSignatureError('')
+                            else if (savedSignatures.length >= 20) setSignatureError('You can show up to 20 drawings. Hide one to make room.')
+                            else updateSavedSignatures([...savedSignatures, dataUrl])
+                        }
                         setPendingSignatureUrl(dataUrl)
                         setAnnotateTool('sign')
                         setShowSignatureModal(false)

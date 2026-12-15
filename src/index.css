@@ -112,6 +112,40 @@
     background: rgba(255, 255, 255, 0.32);
 }
 
+/* Keep PDF navigation scrollbars free of the native theme's track and borders. */
+.pdf-scrollbar {
+    scrollbar-width: none;
+}
+
+.pdf-scrollbar::-webkit-scrollbar {
+    display: none;
+}
+
+.pdf-scrollbar::-webkit-scrollbar-track,
+.pdf-scrollbar::-webkit-scrollbar-track-piece,
+.pdf-scrollbar::-webkit-scrollbar-corner {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+}
+
+.pdf-scrollbar::-webkit-scrollbar-thumb {
+    background: #777;
+    border: 0;
+    border-radius: 9999px;
+    box-shadow: none;
+}
+
+.pdf-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.4);
+}
+
+.pdf-scrollbar-container { position: relative; min-height: 0; }
+.pdf-scrollbar-rail { position: absolute; inset: 0 0 0 auto; width: 12px; cursor: default; touch-action: none; }
+.pdf-scrollbar-rail[hidden] { display: none; }
+.pdf-scrollbar-pill { position: absolute; right: 3px; top: 0; width: 5px; border-radius: 5px; background: #454545; }
+.pdf-scrollbar-rail:hover .pdf-scrollbar-pill { background: #5b5b5b; }
+
 /* Onboarding tour spotlight */
 .tour-shade {
     position: absolute;

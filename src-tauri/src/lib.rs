@@ -806,6 +806,31 @@ pub fn run() {
             let _ = setup_system_tray(app);
 
             if let Some(window) = app.get_webview_window("main") {
+                // WebKitGTK normally consumes trackpad pinches as whole-window
+                // magnification before the document receives a wheel event.
+                #[cfg(target_os = "linux")]
+                {
+                    use gtk::{gdk::EventTouchpadPinch, glib::Propagation, prelude::WidgetExt};
+                    let target = app.handle().clone();
+                    window.with_webview(move |webview| {
+                        use gtk::gdk::ffi::{
+                            GDK_TOUCHPAD_GESTURE_PHASE_BEGIN, GDK_TOUCHPAD_GESTURE_PHASE_UPDATE,
+                        };
+                        webview.inner().connect_event(move |_, event| {
+                            let Some(pinch) = event.downcast_ref::<EventTouchpadPinch>() else {
+                                return Propagation::Proceed;
+                            };
+                            let phase = match pinch.as_ref().phase as i32 {
+                                GDK_TOUCHPAD_GESTURE_PHASE_BEGIN => "begin",
+                                GDK_TOUCHPAD_GESTURE_PHASE_UPDATE => "update",
+                                _ => "end", // includes cancellation
+                            };
+                            let (x, y) = pinch.position();
+                            let _ = target.emit("pdf-pinch", (phase, pinch.scale(), x, y));
+                            Propagation::Stop
+                        });
+                    })?;
+                }
                 if start_hidden {
                     let _ = window.hide();
                 } else {
