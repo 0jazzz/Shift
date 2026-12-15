@@ -31,90 +31,25 @@ pub struct SelfTestReport {
     pub results: Vec<TestCaseResult>,
 }
 
-fn search_roots() -> Vec<PathBuf> {
-    let mut roots = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        roots.push(cwd);
-    }
-    if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
-        let h = PathBuf::from(home);
-        for sub in ["Pictures", "Documents", "Music", "Videos", "Downloads"] {
-            let dir = h.join(sub);
-            if dir.is_dir() {
-                roots.push(dir);
-            }
-        }
-    }
-    roots
-}
-
-fn find_sample_file(extensions: &[&str], min_bytes: u64, max_bytes: u64) -> Option<PathBuf> {
-    fn walk(
-        dir: &Path,
-        depth: usize,
-        max_depth: usize,
-        extensions: &[&str],
-        min_bytes: u64,
-        max_bytes: u64,
-    ) -> Option<PathBuf> {
-        if depth > max_depth {
-            return None;
-        }
-        let entries = fs::read_dir(dir).ok()?;
-        let mut subdirs = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if name.starts_with('.')
-                || matches!(name, "node_modules" | "target" | "dist" | ".git")
-            {
-                continue;
-            }
-            if path.is_file() {
-                let ext = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if extensions.iter().any(|wanted| wanted.eq_ignore_ascii_case(&ext)) {
-                    if let Ok(meta) = fs::metadata(&path) {
-                        let len = meta.len();
-                        if len >= min_bytes && len <= max_bytes {
-                            return Some(path);
-                        }
-                    }
-                }
-            } else if path.is_dir() {
-                subdirs.push(path);
-            }
-        }
-        for sub in subdirs {
-            if let Some(found) = walk(&sub, depth + 1, max_depth, extensions, min_bytes, max_bytes)
-            {
-                return Some(found);
-            }
-        }
-        None
-    }
-
-    for root in search_roots() {
-        if let Some(found) = walk(&root, 0, 2, extensions, min_bytes, max_bytes) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-fn ensure_samples(work_dir: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf, PathBuf, Vec<String>) {
+fn ensure_samples(
+    work_dir: &Path,
+) -> (
+    PathBuf,
+    PathBuf,
+    PathBuf,
+    PathBuf,
+    PathBuf,
+    PathBuf,
+    Vec<String>,
+) {
     let mut discovered = Vec::new();
 
     // 1. PNG sample (< 2 MB)
-    let png_sample = if let Some(found) = find_sample_file(&["png"], 200, 2_000_000) {
-        discovered.push(format!("IMAGE (PNG): {}", found.display()));
-        found
-    } else {
+    let png_sample = {
         let synth = work_dir.join("sample_image.png");
-        if let Some(magick) = crate::find_binary(&["magick.exe", "magick", "convert"], &["magick", "convert"]) {
+        if let Some(magick) =
+            crate::find_binary(&["magick.exe", "magick", "convert"], &["magick", "convert"])
+        {
             let _ = Command::new(magick)
                 .args(["-size", "320x320", "xc:#334455"])
                 .arg(&synth)
@@ -125,10 +60,7 @@ fn ensure_samples(work_dir: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathB
     };
 
     // 2. Audio WAV/MP3 sample (< 1.5 MB)
-    let wav_sample = if let Some(found) = find_sample_file(&["wav"], 200, 1_500_000) {
-        discovered.push(format!("AUDIO (WAV): {}", found.display()));
-        found
-    } else {
+    let wav_sample = {
         let synth = work_dir.join("sample_tone.wav");
         if let Some(ffmpeg) = crate::find_binary(&["ffmpeg.exe", "ffmpeg"], &["ffmpeg"]) {
             let _ = Command::new(ffmpeg)
@@ -148,68 +80,10 @@ fn ensure_samples(work_dir: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathB
         synth
     };
 
-    // 3. Video MP4 sample — always generate a 1s clip or trim a local video to 1s so tests finish in < 3s
+    // 3. Video MP4 sample — generate a one-second clip
     let mp4_sample = {
         let clip = work_dir.join("sample_video.mp4");
-        let local_mp4 = find_sample_file(&["mp4"], 1_000, 4_000_000);
-        if let (Some(src), Some(ffmpeg)) = (
-            local_mp4,
-            crate::find_binary(&["ffmpeg.exe", "ffmpeg"], &["ffmpeg"]),
-        ) {
-            discovered.push(format!("VIDEO (MP4): {} (1s clip)", src.display()));
-            let ok = Command::new(&ffmpeg)
-                .args([
-                    "-v",
-                    "error",
-                    "-t",
-                    "1",
-                    "-i",
-                ])
-                .arg(&src)
-                .args([
-                    "-f",
-                    "lavfi",
-                    "-t",
-                    "1",
-                    "-i",
-                    "sine=frequency=440:duration=1",
-                    "-map",
-                    "0:v:0",
-                    "-map",
-                    "1:a:0",
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "ultrafast",
-                    "-c:a",
-                    "aac",
-                    "-shortest",
-                    "-y",
-                ])
-                .arg(&clip)
-                .status()
-                .is_ok_and(|s| s.success());
-            if !ok || !clip.is_file() {
-                let _ = Command::new(&ffmpeg)
-                    .args([
-                        "-v",
-                        "error",
-                        "-f",
-                        "lavfi",
-                        "-i",
-                        "testsrc=duration=1:size=320x240:rate=15",
-                        "-f",
-                        "lavfi",
-                        "-i",
-                        "sine=frequency=440:duration=1",
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-y",
-                    ])
-                    .arg(&clip)
-                    .status();
-            }
-        } else if let Some(ffmpeg) = crate::find_binary(&["ffmpeg.exe", "ffmpeg"], &["ffmpeg"]) {
+        if let Some(ffmpeg) = crate::find_binary(&["ffmpeg.exe", "ffmpeg"], &["ffmpeg"]) {
             let _ = Command::new(ffmpeg)
                 .args([
                     "-v",
@@ -234,10 +108,7 @@ fn ensure_samples(work_dir: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathB
     };
 
     // 4. Markdown sample (< 500 KB)
-    let md_sample = if let Some(found) = find_sample_file(&["md"], 50, 500_000) {
-        discovered.push(format!("DOC (MD): {}", found.display()));
-        found
-    } else {
+    let md_sample = {
         let synth = work_dir.join("sample_notes.md");
         let _ = fs::write(
             &synth,
@@ -248,10 +119,7 @@ fn ensure_samples(work_dir: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathB
     };
 
     // 5. DOCX sample (< 1.5 MB)
-    let docx_sample = if let Some(found) = find_sample_file(&["docx"], 500, 1_500_000) {
-        discovered.push(format!("DOC (DOCX): {}", found.display()));
-        found
-    } else {
+    let docx_sample = {
         let synth = work_dir.join("sample_doc.docx");
         if let Some(pandoc) = crate::find_binary(&["pandoc.exe", "pandoc"], &["pandoc"]) {
             let _ = Command::new(pandoc)
@@ -265,26 +133,29 @@ fn ensure_samples(work_dir: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathB
     };
 
     // 6. PDF sample (< 1.5 MB)
-    let pdf_sample = if let Some(found) = find_sample_file(&["pdf"], 500, 1_500_000) {
-        discovered.push(format!("DOC (PDF): {}", found.display()));
-        found
-    } else {
+    let pdf_sample = {
         let synth = work_dir.join("sample_doc.pdf");
-        let _ = convert_task(
-            ConversionTask {
-                task_id: "synth-pdf".into(),
-                input_path: md_sample.to_string_lossy().into(),
-                target_format: "pdf".into(),
-                output_dir: work_dir.to_string_lossy().into(),
-                metadata: None,
-                gpu_preference: None,
-                quality_preset: None,
-            },
-            Arc::new(|_| {}),
-        )
-        .map(|p| {
-            let _ = fs::rename(p, &synth);
+        // A PDF fixture must not depend on the Markdown-to-PDF engine under test.
+        use lopdf::{dictionary, Document, Stream};
+        let mut pdf = Document::with_version("1.4");
+        let pages = pdf.new_object_id();
+        let font =
+            pdf.add_object(dictionary! {"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica"});
+        let contents = pdf.add_object(Stream::new(
+            dictionary! {},
+            b"BT /F1 14 Tf 40 720 Td (Shift test document) Tj ET".to_vec(),
+        ));
+        let page = pdf.add_object(dictionary!{
+            "Type"=>"Page","Parent"=>pages,"MediaBox"=>vec![0.into(),0.into(),612.into(),792.into()],
+            "Resources"=>dictionary!{"Font"=>dictionary!{"F1"=>font}}, "Contents"=>contents
         });
+        pdf.objects.insert(
+            pages,
+            dictionary! {"Type"=>"Pages","Kids"=>vec![page.into()],"Count"=>1}.into(),
+        );
+        let root = pdf.add_object(dictionary! {"Type"=>"Catalog","Pages"=>pages});
+        pdf.trailer.set("Root", root);
+        let _ = pdf.save(&synth);
         discovered.push(format!("DOC (PDF): {} (synthesized)", synth.display()));
         synth
     };
@@ -394,105 +265,147 @@ pub fn run_all_tests() -> Result<SelfTestReport, String> {
     let out_dir = workspace.0.join("outputs");
     fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
 
-    let (png_sample, wav_sample, mp4_sample, md_sample, docx_sample, pdf_sample, discovered_samples) =
-        ensure_samples(&workspace.0);
+    let (
+        png_sample,
+        wav_sample,
+        mp4_sample,
+        md_sample,
+        docx_sample,
+        pdf_sample,
+        discovered_samples,
+    ) = ensure_samples(&workspace.0);
 
     let mut results = Vec::new();
 
-    // 1. Image conversions (ImageMagick)
-    let (res_jpg, jpg_path) =
-        run_conversion_case("PNG -> JPG", "Image", &png_sample, "jpg", &out_dir, None);
-    results.push(res_jpg);
+    // Independent media and document tests can overlap; preserve order within each group.
+    let documents = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            let mut results = Vec::new();
+            // 4. Document & PDF conversions (Pandoc, WeasyPrint/LibreOffice, Xpdf, Poppler)
+            let (res_md_html, _) =
+                run_conversion_case("MD -> HTML", "Document", &md_sample, "html", &out_dir, None);
+            results.push(res_md_html);
 
-    let (res_jpeg, _) =
-        run_conversion_case("PNG -> JPEG", "Image", &png_sample, "jpeg", &out_dir, None);
-    results.push(res_jpeg);
+            let (res_md_docx, _) =
+                run_conversion_case("MD -> DOCX", "Document", &md_sample, "docx", &out_dir, None);
+            results.push(res_md_docx);
 
-    let (res_webp, _) =
-        run_conversion_case("PNG -> WEBP", "Image", &png_sample, "webp", &out_dir, None);
-    results.push(res_webp);
+            let (res_md_pdf, _) =
+                run_conversion_case("MD -> PDF", "Document", &md_sample, "pdf", &out_dir, None);
+            results.push(res_md_pdf);
 
-    let (res_ico, _) =
-        run_conversion_case("PNG -> ICO (Auto-Resize)", "Image", &png_sample, "ico", &out_dir, None);
-    results.push(res_ico);
+            let (res_docx_pdf, _) = run_conversion_case(
+                "DOCX -> PDF",
+                "Document",
+                &docx_sample,
+                "pdf",
+                &out_dir,
+                None,
+            );
+            results.push(res_docx_pdf);
 
-    if let Some(ref jpg) = jpg_path {
-        let (res_jpg_png, _) =
-            run_conversion_case("JPG -> PNG", "Image", jpg, "png", &out_dir, None);
-        results.push(res_jpg_png);
-    }
+            let (res_docx_txt, _) = run_conversion_case(
+                "DOCX -> TXT",
+                "Document",
+                &docx_sample,
+                "txt",
+                &out_dir,
+                None,
+            );
+            results.push(res_docx_txt);
 
-    // 2. Audio conversions + metadata injection (FFmpeg + FFprobe)
-    let mut audio_meta = crate::metadata::FileMetadata::default();
-    audio_meta.title = Some("Shift Verified Track".into());
-    audio_meta.artist = Some("Shift Test Suite".into());
-    let (res_wav_mp3, mp3_path) = run_conversion_case(
-        "WAV -> MP3 (+Metadata)",
-        "Audio",
-        &wav_sample,
-        "mp3",
-        &out_dir,
-        Some(audio_meta),
-    );
-    results.push(res_wav_mp3);
+            let (res_pdf_txt, _) = run_conversion_case(
+                "PDF -> TXT (Xpdf)",
+                "PDF",
+                &pdf_sample,
+                "txt",
+                &out_dir,
+                None,
+            );
+            results.push(res_pdf_txt);
 
-    if let Some(ref mp3) = mp3_path {
-        let (res_mp3_flac, _) =
-            run_conversion_case("MP3 -> FLAC", "Audio", mp3, "flac", &out_dir, None);
-        results.push(res_mp3_flac);
-    }
+            let (res_pdf_png, _) =
+                run_conversion_case("PDF -> PNG", "PDF", &pdf_sample, "png", &out_dir, None);
+            results.push(res_pdf_png);
 
-    // 3. Video conversions (FFmpeg)
-    let (res_mp4_mkv, _) =
-        run_conversion_case("MP4 -> MKV", "Video", &mp4_sample, "mkv", &out_dir, None);
-    results.push(res_mp4_mkv);
+            let (res_pdf_jpg, _) =
+                run_conversion_case("PDF -> JPG", "PDF", &pdf_sample, "jpg", &out_dir, None);
+            results.push(res_pdf_jpg);
 
-    let (res_mp4_mp3, _) = run_conversion_case(
-        "MP4 -> MP3 (Audio Extract)",
-        "Video",
-        &mp4_sample,
-        "mp3",
-        &out_dir,
-        None,
-    );
-    results.push(res_mp4_mp3);
+            let (res_pdf_docx, _) =
+                run_conversion_case("PDF -> DOCX", "PDF", &pdf_sample, "docx", &out_dir, None);
+            results.push(res_pdf_docx);
 
-    // 4. Document & PDF conversions (Pandoc, WeasyPrint/LibreOffice, Xpdf, Poppler)
-    let (res_md_html, _) =
-        run_conversion_case("MD -> HTML", "Document", &md_sample, "html", &out_dir, None);
-    results.push(res_md_html);
+            results
+        });
+        // 1. Image conversions (ImageMagick)
+        let (res_jpg, jpg_path) =
+            run_conversion_case("PNG -> JPG", "Image", &png_sample, "jpg", &out_dir, None);
+        results.push(res_jpg);
 
-    let (res_md_docx, _) =
-        run_conversion_case("MD -> DOCX", "Document", &md_sample, "docx", &out_dir, None);
-    results.push(res_md_docx);
+        let (res_jpeg, _) =
+            run_conversion_case("PNG -> JPEG", "Image", &png_sample, "jpeg", &out_dir, None);
+        results.push(res_jpeg);
 
-    let (res_md_pdf, _) =
-        run_conversion_case("MD -> PDF", "Document", &md_sample, "pdf", &out_dir, None);
-    results.push(res_md_pdf);
+        let (res_webp, _) =
+            run_conversion_case("PNG -> WEBP", "Image", &png_sample, "webp", &out_dir, None);
+        results.push(res_webp);
 
-    let (res_docx_pdf, _) =
-        run_conversion_case("DOCX -> PDF", "Document", &docx_sample, "pdf", &out_dir, None);
-    results.push(res_docx_pdf);
+        let (res_ico, _) = run_conversion_case(
+            "PNG -> ICO (Auto-Resize)",
+            "Image",
+            &png_sample,
+            "ico",
+            &out_dir,
+            None,
+        );
+        results.push(res_ico);
 
-    let (res_docx_txt, _) =
-        run_conversion_case("DOCX -> TXT", "Document", &docx_sample, "txt", &out_dir, None);
-    results.push(res_docx_txt);
+        if let Some(ref jpg) = jpg_path {
+            let (res_jpg_png, _) =
+                run_conversion_case("JPG -> PNG", "Image", jpg, "png", &out_dir, None);
+            results.push(res_jpg_png);
+        }
 
-    let (res_pdf_txt, _) =
-        run_conversion_case("PDF -> TXT (Xpdf)", "PDF", &pdf_sample, "txt", &out_dir, None);
-    results.push(res_pdf_txt);
+        // 2. Audio conversions + metadata injection (FFmpeg + FFprobe)
+        let mut audio_meta = crate::metadata::FileMetadata::default();
+        audio_meta.title = Some("Shift Verified Track".into());
+        audio_meta.artist = Some("Shift Test Suite".into());
+        let (res_wav_mp3, mp3_path) = run_conversion_case(
+            "WAV -> MP3 (+Metadata)",
+            "Audio",
+            &wav_sample,
+            "mp3",
+            &out_dir,
+            Some(audio_meta),
+        );
+        results.push(res_wav_mp3);
 
-    let (res_pdf_png, _) =
-        run_conversion_case("PDF -> PNG", "PDF", &pdf_sample, "png", &out_dir, None);
-    results.push(res_pdf_png);
+        if let Some(ref mp3) = mp3_path {
+            let (res_mp3_flac, _) =
+                run_conversion_case("MP3 -> FLAC", "Audio", mp3, "flac", &out_dir, None);
+            results.push(res_mp3_flac);
+        }
 
-    let (res_pdf_jpg, _) =
-        run_conversion_case("PDF -> JPG", "PDF", &pdf_sample, "jpg", &out_dir, None);
-    results.push(res_pdf_jpg);
+        // 3. Video conversions (FFmpeg)
+        let (res_mp4_mkv, _) =
+            run_conversion_case("MP4 -> MKV", "Video", &mp4_sample, "mkv", &out_dir, None);
+        results.push(res_mp4_mkv);
 
-    let (res_pdf_docx, _) =
-        run_conversion_case("PDF -> DOCX", "PDF", &pdf_sample, "docx", &out_dir, None);
-    results.push(res_pdf_docx);
+        let (res_mp4_mp3, _) = run_conversion_case(
+            "MP4 -> MP3 (Audio Extract)",
+            "Video",
+            &mp4_sample,
+            "mp3",
+            &out_dir,
+            None,
+        );
+        results.push(res_mp4_mp3);
+
+        (worker.join(), jpg_path)
+    });
+    let (doc_results, jpg_path) = documents;
+    results.extend(doc_results.map_err(|_| "Document tests stopped unexpectedly")?);
 
     // 5. ExifTool Metadata Round-Trip Verification
     if let Some(ref jpg) = jpg_path {

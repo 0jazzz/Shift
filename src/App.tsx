@@ -1,9 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useShallow } from 'zustand/react/shallow'
 import { Loader2, Play, Square, Trash2, Layers } from 'lucide-react'
-import FileTools, { BatchActions } from './components/FileTools'
+import FileTools, { BatchActions, ScanInbox, useScanInbox } from './components/FileTools'
+import { Files, Shield } from 'lucide-react'
 import Header from './components/Header'
 import HeroDropZone from './components/HeroDropZone'
 import SettingsDrawer from './components/SettingsDrawer'
@@ -19,7 +20,6 @@ const ArchivePanel = lazy(() => import('./components/ArchivePanel'))
 const MetadataModal = lazy(() => import('./components/MetadataModal'))
 const PdfStudio = lazy(() => import('./components/PdfStudio'))
 
-type InitNotice = { type: 'info' | 'warning'; message: string }
 type ProgressUpdate = { id: string; updates: Partial<Task> }
 
 const FALLBACK_FORMATS: Record<string, string[]> = {
@@ -127,7 +127,7 @@ function App() {
     const [isConverting, setIsConverting] = useState(false)
     const [isPaused, setIsPaused] = useState(false)
     const [showQuitConfirm, setShowQuitConfirm] = useState(false)
-    const [initNotice, setInitNotice] = useState<InitNotice | null>(null)
+    const [checkingDependencies, setCheckingDependencies] = useState(true)
     const [batchFormat, setBatchFormat] = useState('Select')
     const [showSplash, setShowSplash] = useState(false)
     const [splashReady, setSplashReady] = useState(true)
@@ -189,6 +189,8 @@ function App() {
                 setShowFirstRun(missing.length > 0)
             } catch (error) {
                 console.error('Failed to check dependencies:', error)
+            } finally {
+                if (!cancelled) setCheckingDependencies(false)
             }
         }
         void checkDependencies()
@@ -208,9 +210,9 @@ function App() {
                 })
 
                 if (status.first_run) {
-                    setInitNotice({ type: 'info', message: 'Your Converted Files folders are ready.' })
+                    addLog('Default Converted Files output folders created.')
                 } else if (status.recreated) {
-                    setInitNotice({ type: 'warning', message: 'The missing Converted Files folders were recreated.' })
+                    addLog('Missing Converted Files output folders were recreated.')
                 }
             } catch (error) {
                 console.error('Failed to initialize output directories:', error)
@@ -218,7 +220,7 @@ function App() {
         }
         void initializeDirectories()
         return () => { cancelled = true }
-    }, [setOutputPath])
+    }, [setOutputPath, addLog])
 
     useEffect(() => {
         if (!window.electron?.receive) return
@@ -249,7 +251,13 @@ function App() {
         }
     }, [updateTasks])
 
+    const [scanMode, setScanMode] = useState(false)
+    const inbox = useScanInbox()
     const handleFileDrop = useCallback(async (files: FileList) => {
+        if (scanMode) {
+            inbox.enqueue(Array.from(files, file => window.electron?.getPathForFile?.(file) || (file as File & {path?:string}).path || file.name))
+            return
+        }
         const existingPaths = new Set(useAppStore.getState().tasks.map(task => task.file.path))
         const incoming = Array.from(files).map(file => {
             const path = window.electron?.getPathForFile?.(file) || (file as File & { path?: string }).path || file.name
@@ -308,7 +316,10 @@ function App() {
         }))
 
         updateTasks(enriched)
-    }, [addLog, addTasks, updateTasks])
+    }, [addLog, addTasks, updateTasks, scanMode, inbox.enqueue])
+
+    const dropHandler = useRef(handleFileDrop)
+    useLayoutEffect(() => { dropHandler.current = handleFileDrop }, [handleFileDrop])
 
     useEffect(() => {
         if (!('__TAURI_INTERNALS__' in window)) return
@@ -326,13 +337,13 @@ function App() {
                     path,
                     size: 0,
                 }))
-                void handleFileDrop(mockFiles as unknown as FileList)
+                void dropHandler.current(mockFiles as unknown as FileList)
             })
             if (cancelled) unlisten()
         }
         void setupDropListener().catch(error => console.error('Failed to register file drop:', error))
         return () => { cancelled = true; unlisten?.() }
-    }, [handleFileDrop])
+    }, [])
 
     const handleFormatChange = useCallback((id: string, format: string) => {
         const task = useAppStore.getState().tasks.find(task => task.id === id)
@@ -560,7 +571,27 @@ function App() {
                 </Suspense>
             ) : (
                 <div className={`app-workspace ${tasks.length ? 'has-queue' : ''}`}>
-                <HeroDropZone onFileDrop={handleFileDrop} compact={tasks.length > 0} />
+                {tasks.length ? <HeroDropZone onFileDrop={handleFileDrop} compact /> : (
+                    <div className="m-auto w-full max-w-[760px] shrink-0">
+                        <div role="group" aria-label="File mode" className="mx-auto mb-4 flex w-fit gap-0.5 rounded-md bg-[#161616] p-0.5">
+                            {[false,true].map(scan => (
+                                <button key={String(scan)} aria-pressed={scanMode===scan}
+                                    disabled={!scan && !!inbox.next}
+                                    title={!scan && inbox.next ? 'Waiting for scans to finish' : undefined}
+                                    onClick={()=>setScanMode(scan)}
+                                    className={`flex items-center justify-center gap-1.5 rounded px-3 py-1.5 text-xs disabled:opacity-50 ${scanMode===scan ? 'bg-[#262626] text-white':'text-neutral-400 hover:text-white'}`}>
+                                    {scan ? <Shield size={13}/> : <Files size={13}/>}
+                                    {scan ? 'Scan' : 'Normal'}
+                                </button>
+                            ))}
+                        </div>
+                        <HeroDropZone onFileDrop={handleFileDrop} scanning={scanMode}/>
+                        <p className={`mt-3 text-center text-xs text-neutral-400 leading-relaxed ${scanMode ? '' : 'invisible'}`}>
+                            No software that processes untrusted files is completely immune to vulnerabilities.
+                        </p>
+                        {scanMode && <ScanInbox inbox={inbox}/>}
+                    </div>
+                )}
                 <FileTools />
 
                 {tasks.length > 0 && (
@@ -819,27 +850,11 @@ function App() {
                     <FirstRunModal missingDeps={missingDeps} onDismiss={() => setShowFirstRun(false)} />
                 )}
 
-                {!hasCompletedOnboarding && !showFirstRun && (
+                {!checkingDependencies && !hasCompletedOnboarding && !showFirstRun && (
                     <Onboarding key={onboardingKey} onComplete={() => useAppStore.getState().completeOnboarding()} />
                 )}
             </Suspense>
 
-            {initNotice && (
-                <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 font-mono">
-                    <div className="bg-[#121212] rounded-lg p-5 max-w-sm w-full mx-4 shadow-2xl">
-                        <h3 className={`text-xs font-bold tracking-wider uppercase mb-2 ${initNotice.type === 'warning' ? 'text-amber-400' : 'text-blue-400'}`}>
-                            {initNotice.type === 'warning' ? 'Warning' : 'Output Folder Status'}
-                        </h3>
-                        <p className="text-xs text-neutral-400 mb-4 leading-relaxed">{initNotice.message}</p>
-                        <button
-                            onClick={() => setInitNotice(null)}
-                            className="w-full py-2 bg-blue-600 hover:bg-blue-500 rounded text-xs font-semibold text-white transition-colors"
-                        >
-                            DISMISS
-                        </button>
-                    </div>
-                </div>
-            )}
         </div>
     )
 }

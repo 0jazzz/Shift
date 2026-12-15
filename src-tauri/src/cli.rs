@@ -223,7 +223,7 @@ pub fn maybe_handle_cli() -> Option<i32> {
             let list: Vec<String> = if target.eq_ignore_ascii_case("all") {
                 crate::check_dependencies_sync()
                     .into_iter()
-                    .filter(|d| !d.found)
+                    .filter(|d| !d.found && !matches!(d.name.as_str(), "python" | "pdf2docx"))
                     .map(|d| d.name)
                     .collect()
             } else {

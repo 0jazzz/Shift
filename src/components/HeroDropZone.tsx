@@ -1,10 +1,11 @@
 import { useState, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
-import { Upload, Info, X } from 'lucide-react'
+import { Upload, Info, Shield, X } from 'lucide-react'
 
 interface HeroDropZoneProps {
     onFileDrop?: (files: FileList) => void
     compact?: boolean
+    scanning?: boolean
 }
 
 const SUPPORTED_GROUPS = [
@@ -15,7 +16,7 @@ const SUPPORTED_GROUPS = [
     { label: 'Data & Archives', formats: 'JSON, CSV, TSV, YAML, JSONL, ZIP' },
 ]
 
-export default function HeroDropZone({ onFileDrop, compact = false }: HeroDropZoneProps) {
+export default function HeroDropZone({ onFileDrop, compact = false, scanning = false }: HeroDropZoneProps) {
     const [isDragging, setIsDragging] = useState(false)
     const [showFormats, setShowFormats] = useState(false)
     const inputRef = useRef<HTMLInputElement>(null)
@@ -140,7 +141,7 @@ export default function HeroDropZone({ onFileDrop, compact = false }: HeroDropZo
                     event.target.value = ''
                 }}
             />
-            <button
+            {!scanning && <button
                 type="button"
                 aria-label="Supported file formats"
                 title="Supported file formats"
@@ -151,12 +152,14 @@ export default function HeroDropZone({ onFileDrop, compact = false }: HeroDropZo
                 className="absolute top-3 right-3 z-10 p-1.5 rounded-full text-neutral-500 hover:text-neutral-200 hover:bg-[#1e1e1e] transition-none"
             >
                 <Info className="w-4 h-4" />
-            </button>
+            </button>}
 
             <button type="button" className="w-full flex flex-col items-center justify-center py-16 gap-2 font-sans bg-[#111] hover:bg-[#141414]">
-                <Upload size={25} strokeWidth={1.5} className="mb-2 text-blue-300"/>
-                <span className="text-base tracking-tight font-medium">{isDragging ? 'Release to import' : 'Drop files here or browse'}</span>
-                <span className="text-xs text-neutral-400">Choose a file to see what you can do with it</span>
+                {scanning ? <Shield size={25} strokeWidth={1.5} className="mb-2 text-blue-300"/> : <Upload size={25} strokeWidth={1.5} className="mb-2 text-blue-300"/>}
+                <span className="text-base tracking-tight font-medium">{scanning
+                    ? isDragging ? 'Release to scan' : 'Drop files to scan or browse'
+                    : isDragging ? 'Release to import' : 'Drop files here or browse'}</span>
+                <span className="text-xs text-neutral-400">{scanning ? 'Scan locally with ClamAV without previews' : 'Choose a file to see what you can do with it'}</span>
             </button>
 
             {showFormats && (

@@ -15,6 +15,7 @@ mod exports;
 pub mod metadata;
 pub mod pdf_ops;
 mod preview;
+mod scanner;
 mod tools;
 pub mod selftest;
 
@@ -90,6 +91,8 @@ fn find_local_binary(file_names: &[&str]) -> Option<PathBuf> {
 
             let p = dir.join(name);
             if p.is_file() {
+                #[cfg(windows)]
+                if *name == "exiftool(-k).exe" { continue; }
                 // For local Perl exiftool on Linux/macOS, ensure its companion `lib/Image/ExifTool.pm` exists
                 #[cfg(not(target_os = "windows"))]
                 if *name == "exiftool" && !dir.join("lib").join("Image").join("ExifTool.pm").is_file()
@@ -117,7 +120,13 @@ pub(crate) fn find_binary(file_names: &[&str], cmd_names: &[&str]) -> Option<Pat
 }
 
 fn get_version_line(bin: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new(bin).args(args).output().ok()?;
+    let mut command = Command::new(bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let output = command.args(args).output().ok()?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -265,7 +274,11 @@ pub fn check_dependencies_sync() -> Vec<DependencyStatus> {
 
 #[tauri::command]
 async fn check_dependencies() -> Vec<DependencyStatus> {
-    tauri::async_runtime::spawn_blocking(check_dependencies_sync)
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut deps = check_dependencies_sync();
+        deps.push(scanner::status());
+        deps
+    })
         .await
         .unwrap_or_default()
 }
@@ -276,9 +289,54 @@ async fn get_missing_dependencies() -> Vec<String> {
         .await
         .unwrap_or_default();
     deps.into_iter()
-        .filter(|d| !d.found)
+        .filter(|d| !d.found && !matches!(d.name.as_str(), "python" | "pdf2docx"))
         .map(|d| d.name)
         .collect()
+}
+
+#[cfg(any(windows, test))]
+fn push_gpu_name(gpus: &mut Vec<GpuInfo>, raw: &str) {
+    let name = raw.trim();
+    if name.is_empty()
+        || name.eq_ignore_ascii_case("Name")
+        || gpus.iter().any(|g| g.name.eq_ignore_ascii_case(name))
+    {
+        return;
+    }
+    let lower = name.to_ascii_lowercase();
+    let vendor = if lower.contains("nvidia")
+        || lower.contains("geforce")
+        || lower.contains("rtx")
+        || lower.contains("gtx")
+    {
+        "NVIDIA"
+    } else if lower.contains("amd") || lower.contains("radeon") || lower.starts_with("ati ") {
+        "AMD"
+    } else if lower.contains("intel")
+        || lower.contains("arc")
+        || lower.contains("iris")
+        || lower.contains("uhd")
+    {
+        "Intel"
+    } else {
+        "Unknown"
+    };
+    gpus.push(GpuInfo {
+        name: name.to_string(),
+        vendor: vendor.to_string(),
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn windows_hybrid_gpu_names() {
+    let mut devices = Vec::new();
+    for line in "Name\r\nNVIDIA GeForce RTX 4060 Laptop GPU\r\nAMD Radeon(TM) Graphics\r\nAMD Radeon(TM) Graphics\r\n".lines() {
+        push_gpu_name(&mut devices, line);
+    }
+    assert_eq!(devices.len(), 2);
+    assert_eq!(devices[0].vendor, "NVIDIA");
+    assert_eq!(devices[1].vendor, "AMD");
 }
 
 fn detect_gpus_sync() -> Vec<GpuInfo> {
@@ -292,30 +350,48 @@ fn detect_gpus_sync() -> Vec<GpuInfo> {
 
     #[cfg(target_os = "windows")]
     {
-        if let Ok(output) = Command::new("wmic")
-            .args(&["path", "win32_VideoController", "get", "name"])
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        // Windows 11 24H2+ removed wmic.exe, so query CIM via PowerShell first.
+        if let Ok(output) = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance -ClassName Win32_VideoController | Select-Object -ExpandProperty Name",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
         {
-            if let Ok(text) = String::from_utf8(output.stdout) {
-                for line in text.lines().skip(1) {
-                    let name = line.trim();
-                    if !name.is_empty() {
-                        let vendor = if name.to_lowercase().contains("nvidia") {
-                            "NVIDIA"
-                        } else if name.to_lowercase().contains("amd")
-                            || name.to_lowercase().contains("radeon")
-                        {
-                            "AMD"
-                        } else {
-                            "Intel"
-                        };
-                        gpus.push(GpuInfo {
-                            name: name.to_string(),
-                            vendor: vendor.to_string(),
-                        });
-                    }
+            if output.status.success() {
+                let text = String::from_utf8_lossy(&output.stdout);
+                for line in text.lines() {
+                    push_gpu_name(&mut gpus, line);
                 }
             }
+        }
+
+        // Legacy fallback for older Windows systems if PowerShell/CIM returned nothing
+        if gpus.is_empty() {
+            if let Ok(output) = Command::new("wmic")
+                .args(["path", "win32_VideoController", "get", "name"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
+                let text = String::from_utf8_lossy(&output.stdout);
+                for line in text.lines().skip(1) {
+                    push_gpu_name(&mut gpus, line);
+                }
+            }
+        }
+
+        // Drop generic fallback display adapters when real hardware GPUs were detected
+        if gpus.iter().any(|g| g.vendor != "Unknown") {
+            gpus.retain(|g| {
+                let l = g.name.to_ascii_lowercase();
+                !l.contains("microsoft basic") && !l.contains("microsoft remote")
+            });
         }
     }
 
@@ -363,6 +439,34 @@ fn detect_gpus_sync() -> Vec<GpuInfo> {
     }
 
     gpus
+}
+
+#[tauri::command]
+async fn check_encoder(vendor: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let encoder = match vendor.as_str() {
+            "NVIDIA" => "h264_nvenc",
+            "AMD" if cfg!(windows) => "h264_amf",
+            "Intel" => "h264_qsv",
+            _ => return Err("Software encoding will be used.".to_string()),
+        };
+        let ffmpeg = find_binary(&["ffmpeg.exe","ffmpeg"], &["ffmpeg"])
+            .ok_or_else(|| "Install FFmpeg to check hardware encoding.".to_string())?;
+        let mut command = Command::new(ffmpeg);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        let output = command.args(["-nostdin","-v","error","-f","lavfi","-i",
+            "color=size=320x240:duration=0.1","-frames:v","1","-c:v",encoder,"-f","null","-"])
+            .output().map_err(|e| e.to_string())?;
+        if output.status.success() {
+            Ok(format!("{encoder} verified with a test frame."))
+        } else {
+            Err(format!("{encoder} unavailable. Shift can fall back to software encoding."))
+        }
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -469,28 +573,82 @@ fn cancel_conversion(task_id: String) -> serde_json::Value {
     serde_json::json!({ "success": cancelled })
 }
 
+fn verify_install(name: &str) -> Result<(), String> {
+    if name == "pdf2docx" {
+        return find_in_path(&["python3", "python", "py"])
+            .and_then(|py| Command::new(py).args(["-c", "import pdf2docx"]).output().ok())
+            .filter(|o| o.status.success()).map(|_| ())
+            .ok_or_else(|| "Python cannot load pdf2docx".to_string());
+    }
+    let (binary, flag) = match name {
+        "ffmpeg" => ("ffmpeg", "-version"),
+        "exiftool" => ("exiftool", "-ver"),
+        "imagemagick" => ("magick", "-version"),
+        "pandoc" => ("pandoc", "--version"),
+        "xpdf" => ("pdftotext", "-v"),
+        _ => return Err(format!("Unknown dependency: {name}")),
+    };
+    let path = primary_bin_dir().join(format!("{binary}{}", std::env::consts::EXE_SUFFIX));
+    get_version_line(&path, &[flag]).map(|_| ())
+        .ok_or_else(|| format!("{name} extracted but failed its version check at {}", path.display()))
+}
+
 #[tauri::command]
 async fn download_dependency(dep_name: String, window: tauri::Window) -> serde_json::Value {
     tauri::async_runtime::spawn_blocking(move || {
         let emit_name = dep_name.to_lowercase();
+        let emit_name_cb = emit_name.clone();
         let win = window.clone();
         let res = match crate::downloader::handle_download_dependency_with_progress(
             dep_name,
             move |pct, dl, total| {
+                let pct = pct.min(99);
+                let status = if pct >= 99 {
+                    "extracting"
+                } else {
+                    "downloading"
+                };
                 let _ = win.emit(
                     "fromMain",
                     serde_json::json!({
                         "type": "downloadProgress",
-                        "depName": emit_name,
+                        "depName": emit_name_cb,
+                        "dependency": emit_name_cb,
+                        "status": status,
                         "percent": pct,
                         "downloadedBytes": dl,
                         "totalBytes": total
                     }),
                 );
             },
-        ) {
-            Ok(_) => serde_json::json!({ "success": true }),
-            Err(e) => serde_json::json!({ "success": false, "error": e }),
+        ).and_then(|_| verify_install(&emit_name)) {
+            Ok(_) => {
+                let _ = window.emit(
+                    "fromMain",
+                    serde_json::json!({
+                        "type": "downloadProgress",
+                        "depName": emit_name,
+                        "dependency": emit_name,
+                        "status": "done",
+                        "percent": 100
+                    }),
+                );
+                serde_json::json!({ "success": true })
+            }
+            Err(e) => {
+                let _ = window.emit(
+                    "fromMain",
+                    serde_json::json!({
+                        "type": "downloadProgress",
+                        "depName": emit_name,
+                        "dependency": emit_name,
+                        "status": "error",
+                        "percent": 0,
+                        "message": e
+                    }),
+                );
+                serde_json::json!({ "success": false, "error": e })
+            }
         };
         invalidate_dependency_cache();
         res
@@ -850,6 +1008,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             tools::run_tool,
+            scanner::scan_file,
+            scanner::update_clamav,
             pdf_ops::save_pdf_studio,
             pdf_ops::unlock_pdf_file,
             preview::read_image_preview,
@@ -857,6 +1017,7 @@ pub fn run() {
             check_dependencies,
             get_missing_dependencies,
             detect_gpus,
+            check_encoder,
             get_target_formats,
             start_conversion,
             cancel_conversion,

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import { invoke } from '@tauri-apps/api/core'
 import {
     X,
     Folder,
@@ -186,15 +187,38 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
     )
 
     const [dependencies, setDependencies] = useState<DependencyStatus[]>([])
+    const [clamUpdate, setClamUpdate] = useState('')
+    const updateDefinitions = async () => {
+        setClamUpdate('Updating…')
+        try {
+            const status = await invoke<DependencyStatus>('update_clamav')
+            setDependencies(list => list.map(dep => dep.name === 'ClamAV' ? status : dep))
+            setClamUpdate('Definitions checked')
+        } catch (e) { setClamUpdate(String(e)) }
+    }
+    const [encoderStatus, setEncoderStatus] = useState('')
     const [gpus, setGpus] = useState<GpuInfo[]>([])
     const [isRedownloading, setIsRedownloading] = useState<string | null>(null)
     const [downloadPercent, setDownloadPercent] = useState<number | null>(null)
     const [isTestingEngines, setIsTestingEngines] = useState(false)
+    const [selfTestFilter, setSelfTestFilter] = useState<'all' | 'failed' | 'passed'>('all')
+    const [selfTestExpanded, setSelfTestExpanded] = useState(true)
+    const [testError, setTestError] = useState('')
     const [selfTestSummary, setSelfTestSummary] = useState<{
         passed: number
         failed: number
         total: number
         totalDurationMs: number
+        results?: {
+            name: string
+            category: string
+            sourceFile: string
+            targetFormat: string
+            passed: boolean
+            outputBytes: number
+            durationMs: number
+            detail: string
+        }[]
     } | null>(null)
     const [localScale, setLocalScale] = useState(uiScale)
     const settingsDataLoadedRef = useRef(false)
@@ -269,7 +293,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                 setDependencies(dependencyList)
                 setGpus(gpuList)
                 settingsDataLoadedRef.current = true
-                if (gpuList.length > 0 && !gpuPreference) setGpuPreference(gpuList[0].name)
+                if (gpuList.length && !gpuList.some(gpu => gpu.name === gpuPreference)) setGpuPreference(gpuList[0].name)
             } finally {
                 settingsDataLoadingRef.current = false
             }
@@ -278,19 +302,43 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
         void loadSettingsData().catch((error) => console.error('Failed to load settings data:', error))
     }, [gpuPreference, isSettingsOpen, setGpuPreference])
 
+    useEffect(() => {
+        const selected = gpus.find(gpu => gpu.name === gpuPreference)
+        if (!isSettingsOpen || !selected) return
+        let cancelled = false
+        setEncoderStatus('Checking hardware encoding…')
+        const finish = (result: unknown) => { if (!cancelled) setEncoderStatus(String(result)) }
+        void invoke<string>('check_encoder', { vendor: selected.vendor }).then(finish, finish)
+        return () => { cancelled = true }
+    }, [isSettingsOpen, gpus, gpuPreference])
+
     const handleRunSelfTest = async () => {
         if (!window.electron?.invoke || isTestingEngines) return
         setIsTestingEngines(true)
         setSelfTestSummary(null)
+        setTestError('')
         try {
             const report = await window.electron.invoke<{
                 passed: number
                 failed: number
                 total: number
                 totalDurationMs: number
+                results?: {
+                    name: string
+                    category: string
+                    sourceFile: string
+                    targetFormat: string
+                    passed: boolean
+                    outputBytes: number
+                    durationMs: number
+                    detail: string
+                }[]
             }>('runSelfTest')
+            if (!report || typeof report.passed !== 'number') throw new Error(String((report as {error?:string})?.error || 'No test report returned'))
             if (report && typeof report.passed === 'number') {
                 setSelfTestSummary(report)
+                setSelfTestExpanded(true)
+                setSelfTestFilter('all')
                 useAppStore
                     .getState()
                     .addLog(
@@ -298,7 +346,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                     )
             }
         } catch (error) {
-            console.error('Self-test failed:', error)
+            setTestError(String(error))
         } finally {
             setIsTestingEngines(false)
         }
@@ -340,7 +388,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
             data-settings-drawer
             data-open={isSettingsOpen}
             aria-label="Settings"
-            className="settings-drawer fixed inset-y-0 right-0 w-96 max-w-full bg-[#0c0c0c] shadow-[-12px_0_32px_rgba(0,0,0,0.65)] z-50 flex flex-col font-mono text-xs overflow-hidden select-none"
+            className="settings-drawer fixed top-10 bottom-0 right-0 w-96 max-w-full bg-[#0c0c0c] shadow-[-12px_0_32px_rgba(0,0,0,0.65)] z-50 flex flex-col font-mono text-xs overflow-hidden select-none"
         >
             {/* Header */}
             <div className="h-10 shrink-0 bg-[#121212] flex items-center px-4 justify-between">
@@ -545,7 +593,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                         <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-neutral-500 pointer-events-none" />
                     </div>
                     <p className="text-neutral-600 mt-2 text-[10px]">
-                        Hardware encoding is applied automatically for supported video conversions.
+                        {encoderStatus || 'Select a GPU to check hardware encoding.'}
                     </p>
                 </Section>
 
@@ -576,7 +624,10 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                                     )}
                                 </div>
                                 <div className="flex-1 min-w-0">
-                                    <div className="text-neutral-300">{dep.name}</div>
+                                    <div className="text-neutral-300">{dep.name}{['ClamAV','python','pdf2docx'].includes(dep.name) && ' · Optional'}</div>
+                                    {dep.name === 'ClamAV' && <div className="text-neutral-400 text-[11px]">
+                                        {dep.found ? clamUpdate || 'Local threat scanner' : 'Install ClamAV and FreshClam with your system package manager.'}
+                                    </div>}
                                     <div className="text-neutral-600 text-[10px] truncate">
                                         {isRedownloading === dep.name.toLowerCase()
                                             ? downloadPercent !== null && downloadPercent >= 99
@@ -587,7 +638,12 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                                               : 'Not found'}
                                     </div>
                                 </div>
-                                <button
+                                {dep.name === 'python' || (dep.name === 'pdf2docx' && !dependencies.some(d=>d.name==='python' && d.found)) ? (
+                                    <span className="text-[10px] text-neutral-400">{dep.name==='python' ? 'System managed' : 'Uses PDF tools'}</span>
+                                ) : dep.name === 'ClamAV' ? (
+                                    dep.found && <button onClick={updateDefinitions} disabled={clamUpdate==='Updating…'}
+                                        className="text-xs text-blue-300 disabled:opacity-50">Update definitions</button>
+                                ) : <button
                                     onClick={() => handleRedownload(dep.name.toLowerCase())}
                                     disabled={isRedownloading === dep.name.toLowerCase()}
                                     title={`Reinstall ${dep.name}`}
@@ -602,7 +658,7 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                                             isRedownloading === dep.name.toLowerCase() ? 'animate-spin' : ''
                                         }`}
                                     />
-                                </button>
+                                </button>}
                             </div>
                         ))}
                     </div>
@@ -625,21 +681,115 @@ export default function SettingsDrawer({ onReplayOnboarding, onReplaySplash }: S
                         {isTestingEngines ? 'TESTING ALL ENGINES...' : 'VERIFY ALL ENGINES (SELF-TEST)'}
                     </button>
 
-                    {selfTestSummary && (
-                        <div className="bg-[#141414] rounded px-3 py-2 flex items-center justify-between text-[11px] text-neutral-300">
-                            <span>
-                                {selfTestSummary.passed}/{selfTestSummary.total} conversions passed
-                            </span>
-                            <span className="text-neutral-500">
-                                {(selfTestSummary.totalDurationMs / 1000).toFixed(1)}s
-                            </span>
-                        </div>
-                    )}
+                    {testError && <p role="alert" className="text-red-300 break-words">Self-test failed: {testError}</p>}
+                    {selfTestSummary && (() => {
+                        const allResults = Array.isArray(selfTestSummary.results) ? selfTestSummary.results : []
+                        // Pin failed tests first in "all" view so issues jump out immediately
+                        const sorted = allResults.slice().sort((a, b) => Number(a.passed) - Number(b.passed))
+                        const filtered = sorted.filter(item =>
+                            selfTestFilter === 'failed'
+                                ? !item.passed
+                                : selfTestFilter === 'passed'
+                                    ? item.passed
+                                    : true,
+                        )
+                        return (
+                            <div className="bg-[#141414] rounded overflow-hidden">
+                                <button
+                                    type="button"
+                                    onClick={() => setSelfTestExpanded(v => !v)}
+                                    className="w-full px-3 py-2 flex items-center justify-between text-[11px] text-neutral-300 hover:bg-[#1a1a1a] transition-none"
+                                >
+                                    <span className="flex items-center gap-2">
+                                        <span className={selfTestSummary.failed > 0 ? 'text-amber-400 font-medium' : 'text-emerald-400 font-medium'}>
+                                            {selfTestSummary.passed}/{selfTestSummary.total} passed
+                                        </span>
+                                        {selfTestSummary.failed > 0 && (
+                                            <span className="px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 text-[10px]">
+                                                {selfTestSummary.failed} failed
+                                            </span>
+                                        )}
+                                    </span>
+                                    <span className="flex items-center gap-1.5 text-neutral-500 tabular-nums">
+                                        <span>{(selfTestSummary.totalDurationMs / 1000).toFixed(1)}s</span>
+                                        <ChevronDown className={`w-3 h-3 transition-transform ${selfTestExpanded ? 'rotate-180' : ''}`} />
+                                    </span>
+                                </button>
+
+                                {selfTestExpanded && allResults.length > 0 && (
+                                    <div className="bg-[#0e0e0e] p-2 space-y-2">
+                                        <div className="grid grid-cols-3 gap-1">
+                                            {(
+                                                [
+                                                    { id: 'all', label: `All (${allResults.length})` },
+                                                    { id: 'failed', label: `Failed (${selfTestSummary.failed})` },
+                                                    { id: 'passed', label: `Passed (${selfTestSummary.passed})` },
+                                                ] as const
+                                            ).map(tab => (
+                                                <button
+                                                    key={tab.id}
+                                                    type="button"
+                                                    onClick={() => setSelfTestFilter(tab.id)}
+                                                    className={`py-1 rounded text-[10px] transition-none ${
+                                                        selfTestFilter === tab.id
+                                                            ? 'bg-[#242424] text-white font-medium'
+                                                            : 'bg-[#151515] text-neutral-500 hover:text-neutral-300'
+                                                    }`}
+                                                >
+                                                    {tab.label}
+                                                </button>
+                                            ))}
+                                        </div>
+
+                                        <div className="max-h-56 overflow-y-auto custom-scrollbar space-y-1 pr-0.5">
+                                            {filtered.length === 0 ? (
+                                                <div className="text-[10px] text-neutral-500 text-center py-2">
+                                                    No tests in this filter.
+                                                </div>
+                                            ) : (
+                                                filtered.map((item, idx) => (
+                                                    <div
+                                                        key={`${item.name}-${idx}`}
+                                                        className={`rounded px-2 py-1.5 text-[10px] ${
+                                                            item.passed ? 'bg-[#141414]' : 'bg-red-500/10'
+                                                        }`}
+                                                    >
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                                {item.passed ? (
+                                                                    <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                                                                ) : (
+                                                                    <X className="w-3 h-3 text-red-400 shrink-0" />
+                                                                )}
+                                                                <span className={`truncate ${item.passed ? 'text-neutral-200' : 'text-red-200 font-medium'}`}>
+                                                                    {item.name}
+                                                                </span>
+                                                            </div>
+                                                            <span className="text-neutral-500 tabular-nums shrink-0">
+                                                                {item.durationMs >= 1000
+                                                                    ? `${(item.durationMs / 1000).toFixed(1)}s`
+                                                                    : `${item.durationMs}ms`}
+                                                            </span>
+                                                        </div>
+                                                        {!item.passed && item.detail && (
+                                                            <div className="mt-1 pl-4 text-[10px] text-red-300/85 break-words leading-snug select-text">
+                                                                {item.detail}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                ))
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )
+                    })()}
 
                     <button
                         onClick={() => {
                             dependencies.forEach((dep) => {
-                                if (!dep.found) handleRedownload(dep.name.toLowerCase())
+                                if (!dep.found && !['ClamAV','python','pdf2docx'].includes(dep.name)) handleRedownload(dep.name.toLowerCase())
                             })
                         }}
                         className="w-full bg-[#141414] hover:bg-[#1c1c1c] rounded px-4 py-2.5 text-neutral-300 flex items-center justify-center gap-2 text-xs"

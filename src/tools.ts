@@ -31,6 +31,7 @@ export const tools: Tool[] = [
     {"id":"pdftext","title":"Extract embedded text","group":"PDF"},
     {"id":"pdfinfo","title":"Inspect PDF","group":"PDF"},
     {"id":"zip","title":"Create ZIP archive","group":"Files","ext":"zip"},
+    {"id":"scan","title":"Scan for threats","group":"Files"},
     {"id":"filezip","title":"List ZIP contents","group":"Files"},
     {"id":"filehex","title":"Hex viewer","group":"Files"},
     {"id":"file64","title":"File to Base64","group":"Files"},

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { Archive, Check, ChevronDown, Crop, File, FilePenLine, FileStack, Maximize, RotateCw, X } from 'lucide-react'
+import { Archive, Check, ChevronDown, Crop, File, FilePenLine, FileStack, Loader2, Maximize, RotateCw, X } from 'lucide-react'
 import { tools, type Tool } from '../tools'
 import { useImageThumbnail } from './ImagePreview'
 import ImageEditorModal from './ImageEditorModal'
@@ -32,8 +32,9 @@ function actions(path:string) {
         groups.Pages=['pdfsplit','pdfcompress','pdfrotate','pdftext','pdfmerge']
     } else if(Object.hasOwnProperty.call(data,ext)) {
         groups.Data=data[ext]
-    } else if(ext==='zip') groups.Archive=['filezip']
+    } else if(['zip','rar','7z'].includes(ext)) groups.Archive=ext==='zip'?['scan','filezip']:['scan']
     groups.File=['zip','filehash','filehex','file64']
+    if(!groups.Archive) groups.File.push('scan')
     if(imagePath(path)) groups.File.unshift('imginfo')
     if(ext==='pdf') groups.File.unshift('pdfinfo')
     return groups
@@ -105,7 +106,154 @@ export default function FileTools() {
     return <Workspace initial={active} close={()=>setActive(undefined)}/>
 }
 
+type ScanReport = { verdict:'clear'|'detected'|'incomplete'; details:string }
+const verdicts = {
+    clear: ['No known threats detected', 'This is not a guarantee of safety. Some contents may not be readable.'],
+    detected: ['Threat detected', 'Avoid opening or extracting this file. Review the detection below.'],
+    incomplete: ['Scan incomplete', 'ClamAV could not verify all contents. Check for encryption, scan limits or outdated definitions.'],
+}
+
+function ScanDetails({report}:{report:ScanReport}) {
+    const [lines, summary=''] = report.details.split(/^-+ SCAN SUMMARY -+\s*$/m)
+    const findings = new Map<string, Set<string>>()
+    for (const line of lines.split(/\r?\n/)) {
+        const match = line.match(/^(.+): (.+) FOUND$/)
+        if (!match) continue
+        const [, location, signature] = match
+        const files = findings.get(signature) ?? new Set<string>()
+        // ClamAV reports both the outer archive and the matching member.
+        const members = location.split(/!\(\d+\)[^:]+:/).slice(1)
+        if (members.length) files.add(members.join(' › '))
+        findings.set(signature, files)
+    }
+    const stats = [
+        ['Data scanned', summary.match(/^Data scanned:\s*(.+)$/m)?.[1]],
+        ['Duration', summary.match(/^Time:\s*([\d.]+) sec/m)?.[1]?.concat(' s')],
+        ['ClamAV version', summary.match(/^Engine version:\s*(.+)$/m)?.[1]],
+    ].filter(([,value])=>value)
+    return <div className="scan-details">
+        {Array.from(findings, ([signature, files]) => (
+            <div key={signature} className="scan-finding">
+                <div className="text-xs text-neutral-400">{report.verdict==='detected'?'Threat name':'Scanner notice'}</div>
+                <strong className={report.verdict==='detected'?'text-red-400':'text-amber-300'}>{signature}</strong>
+                {files.size > 0 && <div className="mt-2">
+                    <div className="text-xs text-neutral-400">Inside archive</div>
+                    {Array.from(files, file => <div key={file}><bdi>{file}</bdi></div>)}
+                </div>}
+            </div>
+        ))}
+        {stats.length > 0 && <dl>{stats.map(([label,value])=>
+            <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+        )}</dl>}
+        <details open={!findings.size && report.verdict!=='clear'}>
+            <summary>Full ClamAV report</summary>
+            <pre className="custom-scrollbar">{report.details}</pre>
+        </details>
+    </div>
+}
+
+type ScanItem = {path:string; report?:ScanReport}
+
+export function useScanInbox() {
+    const [items,setItems] = useState<ScanItem[]>([])
+    const running = useRef(false)
+    const enqueue = useCallback((paths:string[]) => setItems(old => {
+        const pending = new Set(old.filter(item=>!item.report).map(item=>item.path))
+        const incoming = new Set(paths.filter(path=>!pending.has(path)))
+        return [...old.filter(item=>!incoming.has(item.path)), ...Array.from(incoming,path=>({path}))]
+    }),[])
+    const next = items.find(item=>!item.report)
+    useEffect(()=>{
+        if (!next || running.current) return
+        running.current = true
+        const finish = (report:ScanReport) => {
+            running.current = false
+            setItems(old=>old.map(item=>item===next ? {...item,report} : item))
+        }
+        invoke<ScanReport>('scan_file',{path:next.path}).then(finish, error=>
+            finish({verdict:'incomplete',details:String(error)}))
+    },[next])
+    return {items,enqueue,next,clear:()=>setItems(old=>old.filter(item=>!item.report))}
+}
+
+export function ScanInbox({inbox}:{inbox:ReturnType<typeof useScanInbox>}) {
+    if (!inbox.items.length) return null
+    return <div className="mt-5 text-xs">
+        <div className="flex justify-between items-center mb-2 text-neutral-400">
+            <span>Local scans · {inbox.items.length}</span>
+            <button disabled={!inbox.items.some(item=>item.report)} onClick={inbox.clear}
+                className="hover:text-white disabled:opacity-40">Clear results</button>
+        </div>
+        <div className="space-y-2">
+            {inbox.items.map(item=>{
+                const {path,report} = item
+                const label = <span className="truncate text-neutral-200 flex-1" title={path}>{name(path)}</span>
+                if (!report) return <div key={path} className="flex items-center gap-2 bg-[#141414] rounded-lg p-3 text-neutral-400" role="status">
+                    {label}{item===inbox.next ? <><Loader2 size={14} className="motion-safe:animate-spin"/>Scanning…</> : 'Waiting'}
+                </div>
+                return <details key={path} className="bg-[#141414] rounded-lg p-3" open={report.verdict!=='clear'}>
+                    <summary className="cursor-pointer flex items-center gap-2">
+                        {label}
+                        <span className={report.verdict==='detected'?'text-red-300':report.verdict==='incomplete'?'text-amber-300':'text-neutral-300'}>
+                            {verdicts[report.verdict][0]}
+                        </span>
+                        <ChevronDown size={14}/>
+                    </summary>
+                    <p className="text-neutral-400 mt-3">{verdicts[report.verdict][1]}</p>
+                    <ScanDetails report={report}/>
+                </details>
+            })}
+        </div>
+    </div>
+}
+
+function ScanDialog({path, close}:{path:string;close:()=>void}) {
+    const dialog=useRef<HTMLDialogElement>(null)
+    const [report,setReport]=useState<ScanReport>()
+    const [error,setError]=useState('')
+    const [busy,setBusy]=useState(false)
+    useEffect(()=>{
+        const node=dialog.current!
+        node.showModal()
+        return ()=>node.close()
+    },[])
+    async function scan() {
+        setBusy(true);setError('');setReport(undefined)
+        try { setReport(await invoke<ScanReport>('scan_file',{path})) }
+        catch(e) { setError(String(e)) }
+        finally { setBusy(false) }
+    }
+    return <dialog ref={dialog} aria-label="Scan for threats" className="file-tools custom-scrollbar" onCancel={close}>
+        <main>
+            <header><h2>Scan for threats</h2><button aria-label="Close" onClick={close}><X size={18}/></button></header>
+            <div className="tool-picker flex items-center gap-3"><File size={20}/><span>{name(path)}</span></div>
+            <p>ClamAV scans locally. Nothing is uploaded, executed or deleted.</p>
+            <div aria-live="polite">
+                {error && <p role="alert">Scan incomplete. {error}</p>}
+                {report && <div className="mt-4">
+                    <strong className={report.verdict==='detected'?'text-red-300':report.verdict==='incomplete'?'text-amber-300':'text-neutral-200'}>{verdicts[report.verdict][0]}</strong>
+                    <p>{verdicts[report.verdict][1]}</p>
+                    <ScanDetails report={report}/>
+                </div>}
+            </div>
+            <div className="tool-actions">
+                <button className="inline-flex min-w-[8rem] items-center justify-center gap-2"
+                    disabled={busy} aria-busy={busy} onClick={scan}>
+                    {busy && <Loader2 size={15} aria-hidden="true" className="motion-safe:animate-spin" />}
+                    {busy ? 'Scanning…' : report ? 'Scan again' : 'Start scan'}
+                </button>
+            </div>
+            {busy && <p>Closing this window discards the result. The scan will finish in the background.</p>}
+        </main>
+    </dialog>
+}
+
 function Workspace({initial,close}:{initial:Selection,close:()=>void}){
+    if(initial.tool.id==='scan') return <ScanDialog path={initial.files[0]} close={close}/>
+    return <ToolWorkspace initial={initial} close={close}/>
+}
+
+function ToolWorkspace({initial,close}:{initial:Selection,close:()=>void}){
     const dialog=useRef<HTMLDialogElement>(null)
     const [files,setFiles]=useState(initial.files)
     const tool=initial.tool

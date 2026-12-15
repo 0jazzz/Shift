@@ -92,13 +92,13 @@ export default function Header() {
                 <div className="h-4 w-px bg-[#222]" />
 
                 <div className="flex items-center gap-2">
-                    <button onClick={handleMinimize} className="p-1.5 hover:bg-[#1a1a1a] rounded transition-none text-neutral-400 hover:text-white">
+                    <button aria-label="Minimize" onClick={handleMinimize} className="p-1.5 hover:bg-[#1a1a1a] rounded transition-none text-neutral-400 hover:text-white">
                         <Minus className="w-3.5 h-3.5" />
                     </button>
-                    <button onClick={handleMaximize} className="p-1.5 hover:bg-[#1a1a1a] rounded transition-none text-neutral-400 hover:text-white">
+                    <button aria-label="Maximize" onClick={handleMaximize} className="p-1.5 hover:bg-[#1a1a1a] rounded transition-none text-neutral-400 hover:text-white">
                         <Square className="w-3.5 h-3.5" />
                     </button>
-                    <button onClick={handleClose} className="p-1.5 hover:bg-red-500/20 rounded transition-none text-neutral-400 hover:text-red-400 group">
+                    <button aria-label="Close" onClick={handleClose} className="p-1.5 hover:bg-red-500/20 rounded transition-none text-neutral-400 hover:text-red-400 group">
                         <X className="w-3.5 h-3.5" />
                     </button>
                 </div>

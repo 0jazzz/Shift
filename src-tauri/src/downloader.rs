@@ -10,6 +10,120 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
+
+fn fetch_text(url: &str) -> Result<String, String> {
+    let mut buf = Vec::new();
+    let mut handle = Easy::new();
+    handle.url(url).map_err(|e| e.to_string())?;
+    handle.follow_location(true).map_err(|e| e.to_string())?;
+    handle
+        .timeout(Duration::from_secs(12))
+        .map_err(|e| e.to_string())?;
+    handle
+        .useragent("Shift-Converter/1.0")
+        .map_err(|e| e.to_string())?;
+    {
+        let mut transfer = handle.transfer();
+        transfer
+            .write_function(|data| {
+                buf.extend_from_slice(data);
+                Ok(data.len())
+            })
+            .map_err(|e| e.to_string())?;
+        transfer.perform().map_err(|e| e.to_string())?;
+    }
+    let code = handle.response_code().unwrap_or(200);
+    if code >= 400 {
+        return Err(format!("HTTP {} for {}", code, url));
+    }
+    String::from_utf8(buf).map_err(|e| e.to_string())
+}
+
+fn parse_version_tuple(s: &str) -> (u32, u32) {
+    let mut parts = s.split('.');
+    let major = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
+    let minor = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
+    (major, minor)
+}
+
+/// Resolves the newest live ExifTool archive URL from SourceForge's RSS feed so
+/// Shift never breaks with HTTP 404 when SourceForge prunes older ExifTool builds.
+fn resolve_exiftool_url() -> (String, &'static str) {
+    #[cfg(target_os = "windows")]
+    let (prefix, suffix, fallback, ext) = (
+        "https://sourceforge.net/projects/exiftool/files/exiftool-",
+        "_64.zip/download",
+        "https://sourceforge.net/projects/exiftool/files/exiftool-13.68_64.zip/download",
+        "zip",
+    );
+    #[cfg(not(target_os = "windows"))]
+    let (prefix, suffix, fallback, ext) = (
+        "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-",
+        ".tar.gz/download",
+        "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.68.tar.gz/download",
+        "tar.gz",
+    );
+
+    if let Ok(rss) = fetch_text("https://sourceforge.net/projects/exiftool/rss") {
+        let mut best: Option<((u32, u32), String)> = None;
+        let mut rest = rss.as_str();
+        while let Some(start) = rest.find(prefix) {
+            rest = &rest[start + prefix.len()..];
+            if let Some(end) = rest.find(suffix) {
+                let ver_str = &rest[..end];
+                if ver_str.len() <= 10 && ver_str.chars().all(|c| c.is_ascii_digit() || c == '.') {
+                    let ver = parse_version_tuple(ver_str);
+                    if best.as_ref().is_none_or(|(b, _)| ver > *b) {
+                        best = Some((ver, format!("{}{}{}", prefix, ver_str, suffix)));
+                    }
+                }
+            }
+        }
+        if let Some((_, url)) = best {
+            return (url, ext);
+        }
+    }
+
+    (fallback.to_string(), ext)
+}
+
+#[cfg(target_os = "windows")]
+fn resolve_imagemagick_windows_url() -> (String, &'static str) {
+    if let Ok(body) =
+        fetch_text("https://api.github.com/repos/ImageMagick/ImageMagick/releases/latest")
+    {
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
+            if let Some(assets) = json.get("assets").and_then(|a| a.as_array()) {
+                for want_ext in [".zip", ".7z"] {
+                    for asset in assets {
+                        let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                        if name.contains("portable-Q16-x64") && name.ends_with(want_ext) {
+                            if let Some(url) =
+                                asset.get("browser_download_url").and_then(|v| v.as_str())
+                            {
+                                return (
+                                    url.to_string(),
+                                    if want_ext == ".zip" { "zip" } else { "7z" },
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (
+        "https://github.com/ImageMagick/ImageMagick/releases/download/7.1.2-38/ImageMagick-7.1.2-38-portable-Q16-x64.7z".to_string(),
+        "7z",
+    )
+}
 
 pub fn download_file(url: &str, destination: &Path) -> Result<(), String> {
     download_file_with_progress(url, destination, |_, _, _| {})
@@ -30,13 +144,19 @@ pub fn download_file_with_progress(
     handle
         .useragent("Shift-Converter/1.0")
         .map_err(|e| e.to_string())?;
+    handle
+        .connect_timeout(Duration::from_secs(15))
+        .map_err(|e| e.to_string())?;
+    handle
+        .timeout(Duration::from_secs(600))
+        .map_err(|e| e.to_string())?;
     handle.progress(true).map_err(|e| e.to_string())?;
 
     let mut last_percent = -1;
     handle
         .progress_function(move |total_dl, now_dl, _, _| {
             if total_dl > 0.0 {
-                let pct = ((now_dl / total_dl) * 100.0).clamp(0.0, 100.0).round() as i32;
+                let pct = ((now_dl / total_dl) * 100.0).clamp(0.0, 98.0).round() as i32;
                 if pct != last_percent {
                     last_percent = pct;
                     on_progress(pct, now_dl as u64, total_dl as u64);
@@ -51,7 +171,7 @@ pub fn download_file_with_progress(
             Ok(_) => Ok(data.len()),
             Err(e) => {
                 eprintln!("Failed to write to file: {}", e);
-                Err(curl::easy::WriteError::Pause)
+                Ok(0)
             }
         })
         .map_err(|e| e.to_string())?;
@@ -85,20 +205,88 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn extract_dependency(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
+// ExifTool ships a launcher plus a sibling Perl runtime. Keep the runtime intact.
+#[cfg(any(windows, test))]
+fn install_windows_exiftool(archive: &Path, dest: &Path) -> Result<(), String> {
+    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(File::open(archive).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    let launcher = zip
+        .file_names()
+        .find(|name| name.ends_with("exiftool(-k).exe"))
+        .ok_or("Missing ExifTool launcher")?
+        .to_owned();
+    let path = zip
+        .by_name(&launcher)
+        .map_err(|e| e.to_string())?
+        .enclosed_name()
+        .ok_or("Invalid ExifTool path")?;
+    zip.extract(scratch.path()).map_err(|e| e.to_string())?;
+    let exe = scratch.path().join(path);
+    let runtime = exe.with_file_name("exiftool_files");
+    if !runtime.join("perl.exe").is_file() {
+        return Err("Missing ExifTool runtime".into());
+    }
+    copy_dir_recursive(&runtime, &dest.join("exiftool_files")).map_err(|e| e.to_string())?;
+    fs::copy(exe, dest.join("exiftool.exe")).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires the official Windows archive and an empty destination"]
+fn windows_exiftool_archive() {
+    let input = std::env::var("SHIFT_EXIF_ZIP").unwrap();
+    let output = std::env::var("SHIFT_EXIF_DEST").unwrap();
+    let dest = Path::new(&output);
+    fs::create_dir(dest).unwrap();
+    install_windows_exiftool(Path::new(&input), dest).unwrap();
+    assert!(dest.join("exiftool.exe").is_file());
+    assert!(dest.join("exiftool_files/perl.exe").is_file());
+}
+
+pub fn extract_dependency(zip_path: &Path, install_dir: &Path) -> Result<(), String> {
+    // Isolate concurrent extractions from other tools and existing installs.
+    let staging = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let dest_dir = staging.path();
     fs::create_dir_all(dest_dir).map_err(|e| format!("Failed to create directory: {}", e))?;
 
     #[cfg(target_os = "windows")]
-    let status = Command::new("powershell")
-        .arg("-NoProfile")
-        .arg("-Command")
-        .arg("Expand-Archive")
-        .arg("-Path")
-        .arg(zip_path)
-        .arg("-DestinationPath")
-        .arg(dest_dir)
-        .arg("-Force")
-        .status();
+    let status = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        // Windows 10/11 built-in bsdtar extracts both .zip and .7z quickly with no console flash.
+        let tar_res = Command::new("tar")
+            .arg("-xf")
+            .arg(zip_path)
+            .arg("-C")
+            .arg(dest_dir)
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+
+        match tar_res {
+            Ok(s) if s.success() => Ok(s),
+            _ if zip_path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) =>
+            {
+                Command::new("powershell")
+                    .arg("-NoProfile")
+                    .arg("-NonInteractive")
+                    .arg("-Command")
+                    .arg("Expand-Archive")
+                    .arg("-Path")
+                    .arg(zip_path)
+                    .arg("-DestinationPath")
+                    .arg(dest_dir)
+                    .arg("-Force")
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status()
+            }
+            other => other,
+        }
+    };
 
     #[cfg(not(target_os = "windows"))]
     let status = {
@@ -131,8 +319,8 @@ pub fn extract_dependency(zip_path: &Path, dest_dir: &Path) -> Result<(), String
         Ok(exit_status) => {
             if exit_status.success() {
                 println!("Successfully extracted {:?}", zip_path);
-                find_and_move_exe(dest_dir, dest_dir);
-                Ok(())
+                find_and_move_exe(dest_dir, install_dir)
+                    .map_err(|e| format!("Installation failed: {e}"))
             } else {
                 let err_msg = format!("Failed to extract {:?}", zip_path);
                 eprintln!("{}", err_msg);
@@ -147,13 +335,12 @@ pub fn extract_dependency(zip_path: &Path, dest_dir: &Path) -> Result<(), String
     }
 }
 
-fn find_and_move_exe(current_dir: &Path, final_dir: &Path) {
-    let entries = match fs::read_dir(current_dir) {
-        Ok(entries) => entries,
-        Err(_) => return,
-    };
-
-    for entry in entries.flatten() {
+fn find_and_move_exe(current_dir: &Path, final_dir: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(current_dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_symlink() {
+            continue;
+        }
         let path = entry.path();
         let filename = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
 
@@ -166,24 +353,27 @@ fn find_and_move_exe(current_dir: &Path, final_dir: &Path) {
             // right next to the `exiftool` script inside `.bin/lib`.
             if filename == "lib" && current_dir != final_dir && path.join("Image").is_dir() {
                 let target_lib = final_dir.join("lib");
-                let _ = copy_dir_recursive(&path, &target_lib);
+                copy_dir_recursive(&path, &target_lib)?;
                 continue;
             }
             // ExifTool on Windows requires `exiftool_files` next to `exiftool.exe`.
             if filename == "exiftool_files" && current_dir != final_dir {
                 let target_files = final_dir.join("exiftool_files");
-                let _ = copy_dir_recursive(&path, &target_files);
+                copy_dir_recursive(&path, &target_files)?;
                 continue;
             }
-            find_and_move_exe(&path, final_dir);
+            find_and_move_exe(&path, final_dir)?;
             continue;
         }
 
         let is_target_binary = {
             #[cfg(target_os = "windows")]
             {
-                path.extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                path.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("exe")
+                        || ext.eq_ignore_ascii_case("dll")
+                        || ext.eq_ignore_ascii_case("xml")
+                })
             }
             #[cfg(not(target_os = "windows"))]
             {
@@ -212,20 +402,19 @@ fn find_and_move_exe(current_dir: &Path, final_dir: &Path) {
                 filename
             };
             let new_location = final_dir.join(dest_name);
-            let _ = fs::rename(&path, &new_location).or_else(|_| {
-                fs::copy(&path, &new_location).map(|_| ())
-            });
+            fs::copy(&path, &new_location)?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
                 if let Ok(meta) = fs::metadata(&new_location) {
                     let mut perms = meta.permissions();
                     perms.set_mode(0o755);
-                    let _ = fs::set_permissions(&new_location, perms);
+                    fs::set_permissions(&new_location, perms)?;
                 }
             }
         }
     }
+    Ok(())
 }
 
 pub fn install_pip_package(package_name: &str) -> Result<(), String> {
@@ -297,64 +486,47 @@ pub fn handle_download_dependency_with_progress(
         return Ok(());
     }
 
-    let (url, file_ext) = match name.as_str() {
+    let (url, file_ext): (String, &str) = match name.as_str() {
         "ffmpeg" => {
             #[cfg(target_os = "windows")]
             {
                 (
-                    "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+                    "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip".to_string(),
                     "zip",
                 )
             }
             #[cfg(not(target_os = "windows"))]
             {
                 (
-                    "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz",
+                    "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz"
+                        .to_string(),
                     "tar.xz",
                 )
             }
         }
-        "exiftool" => {
-            #[cfg(target_os = "windows")]
-            {
-                (
-                    "https://sourceforge.net/projects/exiftool/files/exiftool-13.52_64.zip/download",
-                    "zip",
-                )
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                (
-                    "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.59.tar.gz/download",
-                    "tar.gz",
-                )
-            }
-        }
+        "exiftool" => resolve_exiftool_url(),
         "imagemagick" => {
             #[cfg(target_os = "windows")]
             {
-                (
-                    "https://imagemagick.org/archive/binaries/ImageMagick-7.1.1-29-portable-Q16-x64.zip",
-                    "zip",
-                )
+                resolve_imagemagick_windows_url()
             }
             #[cfg(not(target_os = "windows"))]
             {
-                ("", "")
+                (String::new(), "")
             }
         }
         "pandoc" => {
             #[cfg(target_os = "windows")]
             {
                 (
-                    "https://github.com/jgm/pandoc/releases/download/3.8.3/pandoc-3.8.3-windows-x86_64.zip",
+                    "https://github.com/jgm/pandoc/releases/download/3.8.3/pandoc-3.8.3-windows-x86_64.zip".to_string(),
                     "zip",
                 )
             }
             #[cfg(not(target_os = "windows"))]
             {
                 (
-                    "https://github.com/jgm/pandoc/releases/download/3.8.3/pandoc-3.8.3-linux-amd64.tar.gz",
+                    "https://github.com/jgm/pandoc/releases/download/3.8.3/pandoc-3.8.3-linux-amd64.tar.gz".to_string(),
                     "tar.gz",
                 )
             }
@@ -362,12 +534,15 @@ pub fn handle_download_dependency_with_progress(
         "xpdf" => {
             #[cfg(target_os = "windows")]
             {
-                ("https://dl.xpdfreader.com/xpdf-tools-win-4.06.zip", "zip")
+                (
+                    "https://dl.xpdfreader.com/xpdf-tools-win-4.06.zip".to_string(),
+                    "zip",
+                )
             }
             #[cfg(not(target_os = "windows"))]
             {
                 (
-                    "https://dl.xpdfreader.com/xpdf-tools-linux-4.06.tar.gz",
+                    "https://dl.xpdfreader.com/xpdf-tools-linux-4.06.tar.gz".to_string(),
                     "tar.gz",
                 )
             }
@@ -382,10 +557,29 @@ pub fn handle_download_dependency_with_progress(
         ));
     }
 
-    let temp_file = bin_dir.join(format!("temp_{}.{}", name, file_ext));
-    let p = progress.clone();
-    download_file_with_progress(url, &temp_file, move |pct, dl, total| p(pct, dl, total))?;
+    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let temp_file = scratch.path().join(format!("temp_{}.{}", name, file_ext));
+    let download = |source: &str| -> Result<(), String> {
+        let p = progress.clone();
+        download_file_with_progress(source, &temp_file, move |pct, dl, total| p(pct, dl, total))?;
+        if file_ext == "zip" {
+            let f = File::open(&temp_file).map_err(|e| e.to_string())?;
+            zip::ZipArchive::new(f).map_err(|_| format!("{name} download was not a valid ZIP"))?;
+        }
+        Ok(())
+    };
+    let fallback = "https://sourceforge.net/projects/exiftool/files/exiftool-13.68_64.zip/download";
+    if let Err(error) = download(&url) {
+        if !cfg!(windows) || name != "exiftool" || url == fallback {
+            return Err(error);
+        }
+        download(fallback)?;
+    }
     progress(99, 0, 0);
+    #[cfg(windows)]
+    if name == "exiftool" {
+        return install_windows_exiftool(&temp_file, &bin_dir);
+    }
     let extract_result = extract_dependency(&temp_file, &bin_dir);
     let _ = fs::remove_file(&temp_file);
     if extract_result.is_ok() {
@@ -394,4 +588,3 @@ pub fn handle_download_dependency_with_progress(
 
     extract_result
 }
-

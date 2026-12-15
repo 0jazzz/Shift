@@ -68,3 +68,13 @@
 .tool-actions button:hover {filter:brightness(.9)}
 .file-tools button:disabled {opacity:.45;cursor:default}
 .file-tools [role=alert] {color:#ffaaa0;overflow-wrap:anywhere}
+.scan-details {margin-top:12px;background:#1a1a1a;border-radius:8px;padding:0 16px;user-select:text;overflow-wrap:anywhere}
+.scan-details > * {padding:13px 0}
+.scan-details > * + * {border-top:1px solid #303030}
+.scan-finding strong {display:block;margin-top:3px;font-size:15px;font-weight:600}
+.scan-details dl {display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}
+.scan-details dt,.scan-details summary {color:#aaa;font-size:12px}
+.scan-details dd {margin-top:3px}
+.scan-details summary {cursor:pointer;user-select:none}
+.scan-details summary:hover {color:white}
+.scan-details pre {background:#121212;white-space:pre-wrap;overflow-wrap:anywhere;max-height:210px;overflow:auto;padding:10px;margin-top:8px;border-radius:6px}

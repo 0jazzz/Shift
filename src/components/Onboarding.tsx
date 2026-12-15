@@ -127,27 +127,37 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
 
     const vw = bounds?.vw ?? window.innerWidth
     const vh = bounds?.vh ?? window.innerHeight
+    const headerHeight = 40
     const width = Math.min(304, vw - 24)
     const left = bounds ? (step.settings ? bounds.x - width - 16 : bounds.x + bounds.width / 2 - width / 2) : 16
-    const top = bounds ? (step.settings ? bounds.y + bounds.height / 2 - cardHeight / 2 : bounds.y + bounds.height + 16) : 16
+    const top = bounds ? (step.settings ? bounds.y + bounds.height / 2 - cardHeight / 2 : bounds.y + bounds.height + 16) : headerHeight + 16
     const cardX = Math.max(12, Math.min(left, vw - width - 12))
-    const cardY = Math.max(12, Math.min(top, vh - cardHeight - 12))
+    const cardY = Math.max(headerHeight + 12, Math.min(top, vh - cardHeight - 12))
     const transition = reducedMotion ? { duration: 0 } : { type: 'tween' as const, duration: 0.42, ease: tourEase }
+
+    // Keep the top 40px window titlebar (drag, minimize, maximize, close) unobstructed & clickable on every step.
+    const inHeader = bounds !== null && bounds.y < headerHeight
 
     return (
         <div className="fixed inset-0 z-[5000] pointer-events-none" data-onboarding>
-            {/* Crossfade two static spotlight cutouts; only opacity is composited. */}
+            {/* Crossfade two static spotlight cutouts below the titlebar; only opacity is composited. */}
             {bounds ? <>
                 <AnimatePresence initial={false}>
                     <motion.div key={currentStepIndex} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reducedMotion ? 0 : 0.2, ease: 'easeOut' }}>
-                        <div className="tour-shade" style={{ left: 0, right: 0, top: 0, height: bounds.y }} />
-                        <div className="tour-shade" style={{ left: 0, top: bounds.y, width: bounds.x, height: bounds.height }} />
-                        <div className="tour-shade" style={{ left: bounds.x + bounds.width, right: 0, top: bounds.y, height: bounds.height }} />
-                        <div className="tour-shade" style={{ left: 0, right: 0, top: bounds.y + bounds.height, bottom: 0 }} />
+                        {inHeader ? (
+                            <div className="tour-shade" style={{ left: 0, right: 0, top: headerHeight, bottom: 0 }} />
+                        ) : (
+                            <>
+                                <div className="tour-shade" style={{ left: 0, right: 0, top: headerHeight, height: Math.max(0, bounds.y - headerHeight) }} />
+                                <div className="tour-shade" style={{ left: 0, top: bounds.y, width: bounds.x, height: bounds.height }} />
+                                <div className="tour-shade" style={{ left: bounds.x + bounds.width, right: 0, top: bounds.y, height: bounds.height }} />
+                                <div className="tour-shade" style={{ left: 0, right: 0, top: bounds.y + bounds.height, bottom: 0 }} />
+                            </>
+                        )}
                     </motion.div>
                 </AnimatePresence>
                 <motion.div initial={false} animate={{ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }} transition={transition} className="tour-highlight" />
-            </> : <div className="tour-shade" style={{ inset: 0 }} />}
+            </> : <div className="tour-shade" style={{ left: 0, right: 0, top: headerHeight, bottom: 0 }} />}
             <motion.section initial={false} animate={{ x: cardX, y: cardY }} transition={transition} role="dialog" aria-label="Quick tour" aria-describedby="tour-description"
                 className="tour-card absolute pointer-events-auto bg-[#121212] p-5 rounded-xl shadow-2xl"
                 style={{ width, height: Math.min(cardHeight, vh - 24), visibility: bounds ? 'visible' : 'hidden', overflowY: 'auto' }}>
