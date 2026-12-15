@@ -1,29 +1,40 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { AnimatePresence, motion } from 'framer-motion'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import {
     ArrowDown,
     ArrowLeft,
     ArrowUp,
+    ArrowUpRight,
+    Bold,
     Check,
+    Circle,
     CopyPlus,
     Download,
+    Eraser,
     Eye,
     EyeOff,
     FilePlus2,
     FileWarning,
     Highlighter,
+    ImagePlus,
+    Italic,
     Layers,
     Loader2,
     Lock,
+    MessageSquare,
+    Minus,
+    MousePointer2,
     PenTool,
+    Redo2,
     RotateCcw,
     RotateCw,
     Search,
     Signature,
+    Square,
+    Stamp,
     Trash2,
     Type,
     Undo2,
@@ -36,10 +47,13 @@ import SignaturePadModal from './SignaturePadModal'
 import { buildExportedPdf } from '../pdf/exporter'
 import {
     PRIVACY_PATTERNS,
+    STAMP_PRESETS,
     formatPageNumberLabel,
     parsePageSelection,
     type AnnotateTool,
+    type AnnotationSnapshot,
     type CompressLevel,
+    type ImageOverlayItem,
     type PageItem,
     type PageNumberConfig,
     type PageNumberFormat,
@@ -49,9 +63,14 @@ import {
     type ProtectConfig,
     type RedactionBox,
     type SearchMatch,
+    type ShapeItem,
+    type ShapeKind,
     type SignatureItem,
+    type StampItem,
+    type StickyNoteItem,
     type StrokeItem,
     type StudioMode,
+    type TextFontFamily,
     type TextItemBox,
     type TextNoteItem,
     type WatermarkConfig,
@@ -59,14 +78,47 @@ import {
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
-const PEN_COLORS = ['#111111', '#dc2626', '#2563eb', '#16a34a']
-const HIGHLIGHT_COLORS = ['#facc15', '#4ade80', '#f472b6', '#38bdf8']
+const PEN_COLORS = ['#111111', '#dc2626', '#2563eb', '#16a34a', '#9333ea', '#ea580c', '#0891b2', '#ffffff']
+const HIGHLIGHT_COLORS = ['#facc15', '#4ade80', '#f472b6', '#38bdf8', '#fb923c', '#c084fc']
+const STICKY_COLORS = ['#fef08a', '#bfdbfe', '#bbf7d0', '#fbcfe8']
 const EMPTY_TEXT: TextItemBox[] = []
 const EMPTY_MATCHES: SearchMatch[] = []
 const EMPTY_REDACTIONS: RedactionBox[] = []
 const EMPTY_STROKES: StrokeItem[] = []
+const EMPTY_SHAPES: ShapeItem[] = []
 const EMPTY_NOTES: TextNoteItem[] = []
+const EMPTY_STICKIES: StickyNoteItem[] = []
+const EMPTY_STAMPS: StampItem[] = []
+const EMPTY_IMAGES: ImageOverlayItem[] = []
 const EMPTY_SIGS: SignatureItem[] = []
+const EMPTY_ANNOTATIONS: AnnotationSnapshot = {
+    strokes: [],
+    shapes: [],
+    textNotes: [],
+    stickyNotes: [],
+    stamps: [],
+    images: [],
+    signatures: [],
+}
+
+function bytesToDataUrl(bytes: Uint8Array, mime: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const blob = new Blob([bytes.slice()], { type: mime })
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result || ''))
+        reader.onerror = () => reject(reader.error)
+        reader.readAsDataURL(blob)
+    })
+}
+
+function svgArrowHeadPoints(x1: number, y1: number, x2: number, y2: number, headLen: number): string {
+    const angle = Math.atan2(y2 - y1, x2 - x1)
+    const lx = x2 - headLen * Math.cos(angle - Math.PI / 6)
+    const ly = y2 - headLen * Math.sin(angle - Math.PI / 6)
+    const rx = x2 - headLen * Math.cos(angle + Math.PI / 6)
+    const ry = y2 - headLen * Math.sin(angle + Math.PI / 6)
+    return `${lx},${ly} ${x2},${y2} ${rx},${ry}`
+}
 
 function formatBytes(bytes: number) {
     if (bytes < 1024) return `${bytes} B`
@@ -134,15 +186,14 @@ async function openPdfSource(path: string, sourceId: string): Promise<PdfSourceD
     }
 }
 
-/** Progressively extracts text bounding boxes in the background so UI stays 100% responsive. */
-async function indexPdfTextProgressive(
+/** Extracts text bounding boxes in the background yielding between pages, then commits once to avoid re-render storms. */
+async function indexPdfTextBackground(
     source: PdfSourceDoc,
-    onBatch: (items: TextItemBox[]) => void,
+    onDone: (items: TextItemBox[]) => void,
     isCancelled: () => boolean,
 ) {
     const total = source.pdfjsDoc.numPages
-    const batchSize = 4
-    let batch: TextItemBox[] = []
+    const collected: TextItemBox[] = []
 
     for (let p = 1; p <= total; p++) {
         if (isCancelled()) return
@@ -159,7 +210,7 @@ async function indexPdfTextProgressive(
                 const x = tx[4]
                 const y = tx[5] - fontHeight
                 if (viewport.width > 0 && viewport.height > 0 && width > 0) {
-                    batch.push({
+                    collected.push({
                         sourceId: source.id,
                         originalPage: p,
                         text: item.str,
@@ -171,17 +222,14 @@ async function indexPdfTextProgressive(
                 }
             }
         } catch {
-            // Skip unreadable page text without failing the document
+            // Skip unreadable page text
         }
+        // Yield 16ms between pages so scrolling & UI stay 100% smooth
+        await new Promise(resolve => setTimeout(resolve, 16))
+    }
 
-        if (p % batchSize === 0 || p === total) {
-            if (batch.length > 0 && !isCancelled()) {
-                onBatch(batch)
-                batch = []
-            }
-            // Yield back to the compositor between batches
-            await new Promise(resolve => setTimeout(resolve, 0))
-        }
+    if (!isCancelled() && collected.length > 0) {
+        onDone(collected)
     }
 }
 
@@ -199,10 +247,8 @@ const PageThumbnail = memo(function PageThumbnail({
     canDelete,
     onSelect,
     onPointerDownReorder,
-    onRotateLeft,
-    onRotateRight,
-    onMoveUp,
-    onMoveDown,
+    onRotate,
+    onMove,
     onDelete,
 }: {
     doc: pdfjsLib.PDFDocumentProxy
@@ -216,13 +262,11 @@ const PageThumbnail = memo(function PageThumbnail({
     canMoveUp: boolean
     canMoveDown: boolean
     canDelete: boolean
-    onSelect: () => void
-    onPointerDownReorder: (e: React.PointerEvent<HTMLDivElement>) => void
-    onRotateLeft: () => void
-    onRotateRight: () => void
-    onMoveUp: () => void
-    onMoveDown: () => void
-    onDelete: () => void
+    onSelect: (idx: number) => void
+    onPointerDownReorder: (idx: number, e: React.PointerEvent<HTMLDivElement>) => void
+    onRotate: (idx: number, delta: number) => void
+    onMove: (idx: number, delta: number) => void
+    onDelete: (idx: number) => void
 }) {
     const cardRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -248,25 +292,19 @@ const PageThumbnail = memo(function PageThumbnail({
         const render = async () => {
             const page = await doc.getPage(pageItem.originalPage)
             if (cancelled || !canvasRef.current) return
-            const baseViewport = page.getViewport({
-                scale: 1,
-                rotation: (page.rotate + pageItem.rotation) % 360,
-            })
+            const rotation = (page.rotate + pageItem.rotation) % 360
+            const baseViewport = page.getViewport({ scale: 1, rotation })
             const targetWidth = 128
             const scale = targetWidth / baseViewport.width
-            const viewport = page.getViewport({
-                scale,
-                rotation: (page.rotate + pageItem.rotation) % 360,
-            })
+            const viewport = page.getViewport({ scale, rotation })
             const canvas = canvasRef.current
-            const dpr = Math.min(window.devicePixelRatio || 1, 2)
-            canvas.width = Math.max(1, Math.floor(viewport.width * dpr))
-            canvas.height = Math.max(1, Math.floor(viewport.height * dpr))
+            canvas.width = Math.max(1, Math.floor(viewport.width))
+            canvas.height = Math.max(1, Math.floor(viewport.height))
             canvas.style.width = `${Math.floor(viewport.width)}px`
             canvas.style.height = `${Math.floor(viewport.height)}px`
             const ctx = canvas.getContext('2d')
             if (!ctx) return
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+            ctx.setTransform(1, 0, 0, 1, 0, 0)
             renderTask = page.render({ canvasContext: ctx, viewport, canvas })
             await renderTask.promise
         }
@@ -283,9 +321,9 @@ const PageThumbnail = memo(function PageThumbnail({
         <div
             ref={cardRef}
             data-page-idx={displayIndex}
-            onClick={onSelect}
-            onPointerDown={organizeMode ? onPointerDownReorder : undefined}
-            className={`group relative flex flex-col items-center p-2 rounded-lg transition-colors duration-100 ${
+            onClick={() => onSelect(displayIndex)}
+            onPointerDown={organizeMode ? e => onPointerDownReorder(displayIndex, e) : undefined}
+            className={`group relative flex flex-col items-center p-2 rounded-lg transition-none ${
                 organizeMode ? 'cursor-grab active:cursor-grabbing touch-none' : 'cursor-pointer'
             } ${
                 isDragging
@@ -321,7 +359,7 @@ const PageThumbnail = memo(function PageThumbnail({
                     <div className="flex items-center gap-0.5" onClick={e => e.stopPropagation()}>
                         <button
                             type="button"
-                            onClick={onMoveUp}
+                            onClick={() => onMove(displayIndex, -1)}
                             disabled={!canMoveUp}
                             title="Move up"
                             className="p-1 rounded hover:bg-[#2a2a2a] text-neutral-400 hover:text-white disabled:opacity-25"
@@ -330,7 +368,7 @@ const PageThumbnail = memo(function PageThumbnail({
                         </button>
                         <button
                             type="button"
-                            onClick={onMoveDown}
+                            onClick={() => onMove(displayIndex, 1)}
                             disabled={!canMoveDown}
                             title="Move down"
                             className="p-1 rounded hover:bg-[#2a2a2a] text-neutral-400 hover:text-white disabled:opacity-25"
@@ -339,7 +377,7 @@ const PageThumbnail = memo(function PageThumbnail({
                         </button>
                         <button
                             type="button"
-                            onClick={onRotateLeft}
+                            onClick={() => onRotate(displayIndex, -90)}
                             title="Rotate -90° (counter-clockwise)"
                             className="p-1 rounded hover:bg-[#2a2a2a] text-neutral-400 hover:text-white"
                         >
@@ -347,7 +385,7 @@ const PageThumbnail = memo(function PageThumbnail({
                         </button>
                         <button
                             type="button"
-                            onClick={onRotateRight}
+                            onClick={() => onRotate(displayIndex, 90)}
                             title="Rotate +90° (clockwise)"
                             className="p-1 rounded hover:bg-[#2a2a2a] text-neutral-400 hover:text-white"
                         >
@@ -355,7 +393,7 @@ const PageThumbnail = memo(function PageThumbnail({
                         </button>
                         <button
                             type="button"
-                            onClick={onDelete}
+                            onClick={() => onDelete(displayIndex)}
                             disabled={!canDelete}
                             title="Remove page"
                             className="p-1 rounded hover:bg-red-500/20 text-neutral-400 hover:text-red-400 disabled:opacity-25"
@@ -369,6 +407,26 @@ const PageThumbnail = memo(function PageThumbnail({
     )
 })
 
+interface AnnotateStyleConfig {
+    color: string
+    fillColor: string | null
+    strokeWidth: number // px at 100% scale
+    opacity: number // 0.1..1
+    textDraft: string
+    textSize: number
+    textFontFamily: TextFontFamily
+    textBold: boolean
+    textItalic: boolean
+    textBgColor: string | null
+    stickyDraft: string
+    stickyColor: string
+    stampLabel: string
+    stampColor: string
+    stampRotation: number
+    pendingSignatureUrl: string | null
+    pendingImageUrl: string | null
+}
+
 const PdfPageCanvas = memo(function PdfPageCanvas({
     doc,
     pageItem,
@@ -377,25 +435,41 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
     zoom,
     mode,
     annotateTool,
-    drawColor,
-    pendingSignatureUrl,
-    textNoteDraft,
-    textNoteSize,
+    annotateStyle,
     solidPreview,
     textItems,
     matches,
     redactions,
     strokes,
+    shapes,
     textNotes,
+    stickyNotes,
+    stamps,
+    images,
     signatures,
     watermark,
     pageNumbers,
     onAddMatchRedaction,
     onAddManualRedaction,
     onRemoveRedaction,
+    onSnapshotBeforeDrag,
     onAddStroke,
+    onRemoveStroke,
+    onAddShape,
+    onRemoveShape,
     onAddTextNote,
+    onMoveTextNote,
     onRemoveTextNote,
+    onAddStickyNote,
+    onUpdateStickyNote,
+    onMoveStickyNote,
+    onRemoveStickyNote,
+    onAddStamp,
+    onMoveStamp,
+    onRemoveStamp,
+    onPlaceImage,
+    onMoveImage,
+    onRemoveImage,
     onPlaceSignature,
     onMoveSignature,
     onRemoveSignature,
@@ -408,25 +482,41 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
     zoom: number
     mode: StudioMode
     annotateTool: AnnotateTool
-    drawColor: string
-    pendingSignatureUrl: string | null
-    textNoteDraft: string
-    textNoteSize: number
+    annotateStyle: AnnotateStyleConfig
     solidPreview: boolean
     textItems: TextItemBox[]
     matches: SearchMatch[]
     redactions: RedactionBox[]
     strokes: StrokeItem[]
+    shapes: ShapeItem[]
     textNotes: TextNoteItem[]
+    stickyNotes: StickyNoteItem[]
+    stamps: StampItem[]
+    images: ImageOverlayItem[]
     signatures: SignatureItem[]
     watermark: WatermarkConfig
     pageNumbers: PageNumberConfig
     onAddMatchRedaction: (m: SearchMatch) => void
     onAddManualRedaction: (pageKey: string, box: { x: number; y: number; w: number; h: number }, label?: string) => void
     onRemoveRedaction: (id: string) => void
+    onSnapshotBeforeDrag: () => void
     onAddStroke: (stroke: StrokeItem) => void
+    onRemoveStroke: (id: string) => void
+    onAddShape: (shape: ShapeItem) => void
+    onRemoveShape: (id: string) => void
     onAddTextNote: (note: TextNoteItem) => void
+    onMoveTextNote: (id: string, x: number, y: number) => void
     onRemoveTextNote: (id: string) => void
+    onAddStickyNote: (note: StickyNoteItem) => void
+    onUpdateStickyNote: (id: string, text: string) => void
+    onMoveStickyNote: (id: string, x: number, y: number) => void
+    onRemoveStickyNote: (id: string) => void
+    onAddStamp: (stamp: StampItem) => void
+    onMoveStamp: (id: string, x: number, y: number, w?: number, h?: number) => void
+    onRemoveStamp: (id: string) => void
+    onPlaceImage: (pageKey: string, x: number, y: number) => void
+    onMoveImage: (id: string, x: number, y: number, w?: number, h?: number) => void
+    onRemoveImage: (id: string) => void
     onPlaceSignature: (pageKey: string, x: number, y: number) => void
     onMoveSignature: (id: string, x: number, y: number, w?: number, h?: number) => void
     onRemoveSignature: (id: string) => void
@@ -434,6 +524,9 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
 }) {
     const wrapperRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
+    const wrapperRectRef = useRef<DOMRect | null>(null)
+    const hoverBoxRef = useRef<HTMLDivElement>(null)
+    const hoveredTextRef = useRef<TextItemBox | null>(null)
     const [dims, setDims] = useState<{ w: number; h: number }>({
         w: Math.round(612 * 1.25 * zoom),
         h: Math.round(792 * 1.25 * zoom),
@@ -441,7 +534,8 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
     const [visible, setVisible] = useState(displayIndex < 3)
     const [draftBox, setDraftBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
     const [draftStroke, setDraftStroke] = useState<{ x: number; y: number }[] | null>(null)
-    const [hoveredTextIdx, setHoveredTextIdx] = useState<number | null>(null)
+    const [draftShape, setDraftShape] = useState<{ kind: ShapeKind; x1: number; y1: number; x2: number; y2: number } | null>(null)
+    const [openStickyId, setOpenStickyId] = useState<string | null>(null)
 
     useEffect(() => {
         const el = wrapperRef.current
@@ -471,11 +565,11 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
             const viewport = page.getViewport({ scale: 1.25 * zoom, rotation })
             const w = Math.floor(viewport.width)
             const h = Math.floor(viewport.height)
-            setDims({ w, h })
+            setDims(prev => (prev.w === w && prev.h === h ? prev : { w, h }))
             if (!visible || !canvasRef.current) return
 
             const canvas = canvasRef.current
-            const dpr = Math.min(window.devicePixelRatio || 1, 2)
+            const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
             canvas.width = Math.max(1, Math.floor(w * dpr))
             canvas.height = Math.max(1, Math.floor(h * dpr))
             canvas.style.width = `${w}px`
@@ -495,30 +589,47 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
         }
     }, [doc, pageItem.originalPage, pageItem.rotation, zoom, visible])
 
-    const handlePointerMoveHover = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-        if (mode !== 'redact' || draftBox || !wrapperRef.current || textItems.length === 0) {
-            if (hoveredTextIdx !== null) setHoveredTextIdx(null)
+    // Zero-re-render DOM-direct hover highlight over PDF text
+    const updateHoverOverlay = useCallback((item: TextItemBox | null) => {
+        hoveredTextRef.current = item
+        const el = hoverBoxRef.current
+        if (!el) return
+        if (!item) {
+            el.style.display = 'none'
             return
         }
-        const rect = wrapperRef.current.getBoundingClientRect()
+        el.style.display = 'block'
+        el.style.left = `${Math.max(0, item.x - 0.004) * 100}%`
+        el.style.top = `${Math.max(0, item.y - 0.003) * 100}%`
+        el.style.width = `${Math.min(1, item.w + 0.008) * 100}%`
+        el.style.height = `${Math.min(1, item.h + 0.006) * 100}%`
+    }, [])
+
+    const handlePointerMoveHover = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+        if (mode !== 'redact' || draftBox || !wrapperRef.current || textItems.length === 0) {
+            if (hoveredTextRef.current) updateHoverOverlay(null)
+            return
+        }
+        const rect = wrapperRectRef.current ?? wrapperRef.current.getBoundingClientRect()
+        wrapperRectRef.current = rect
         if (rect.width <= 0 || rect.height <= 0) return
         const nx = (e.clientX - rect.left) / rect.width
         const ny = (e.clientY - rect.top) / rect.height
 
-        let found: number | null = null
+        let found: TextItemBox | null = null
         for (let i = 0; i < textItems.length; i++) {
             const t = textItems[i]
             if (nx >= t.x - 0.004 && nx <= t.x + t.w + 0.004 && ny >= t.y - 0.003 && ny <= t.y + t.h + 0.003) {
-                found = i
+                found = t
                 break
             }
         }
-        if (found !== hoveredTextIdx) setHoveredTextIdx(found)
-    }, [mode, draftBox, textItems, hoveredTextIdx])
+        if (found !== hoveredTextRef.current) updateHoverOverlay(found)
+    }, [mode, draftBox, textItems, updateHoverOverlay])
 
     const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
         if (e.button !== 0 || !wrapperRef.current) return
-        if ((e.target as HTMLElement).closest('button, [data-sig-item]')) return
+        if ((e.target as HTMLElement).closest('button, input, textarea, [data-overlay-item]')) return
 
         const rect = wrapperRef.current.getBoundingClientRect()
         if (rect.width <= 0 || rect.height <= 0) return
@@ -526,25 +637,122 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
         const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
 
         // ANNOTATE: Place signature
-        if (mode === 'annotate' && annotateTool === 'sign' && pendingSignatureUrl) {
+        if (mode === 'annotate' && annotateTool === 'sign' && annotateStyle.pendingSignatureUrl) {
             e.preventDefault()
             onPlaceSignature(pageItem.key, Math.max(0, Math.min(0.75, nx - 0.12)), Math.max(0, Math.min(0.9, ny - 0.04)))
             return
         }
 
-        // ANNOTATE: Place text note
+        // ANNOTATE: Place image
+        if (mode === 'annotate' && annotateTool === 'image' && annotateStyle.pendingImageUrl) {
+            e.preventDefault()
+            onPlaceImage(pageItem.key, Math.max(0, Math.min(0.7, nx - 0.14)), Math.max(0, Math.min(0.75, ny - 0.1)))
+            return
+        }
+
+        // ANNOTATE: Place stamp
+        if (mode === 'annotate' && annotateTool === 'stamp') {
+            e.preventDefault()
+            const label = annotateStyle.stampLabel.trim() || 'APPROVED'
+            const w = 0.24
+            const h = 0.068
+            onAddStamp({
+                id: `stamp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                pageKey: pageItem.key,
+                x: Math.max(0, Math.min(1 - w, nx - w / 2)),
+                y: Math.max(0, Math.min(1 - h, ny - h / 2)),
+                w,
+                h,
+                label,
+                color: annotateStyle.stampColor,
+                rotation: annotateStyle.stampRotation,
+            })
+            return
+        }
+
+        // ANNOTATE: Place sticky comment note
+        if (mode === 'annotate' && annotateTool === 'sticky') {
+            e.preventDefault()
+            const id = `sticky-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+            onAddStickyNote({
+                id,
+                pageKey: pageItem.key,
+                x: Math.max(0, Math.min(0.92, nx)),
+                y: Math.max(0, Math.min(0.92, ny)),
+                text: annotateStyle.stickyDraft.trim() || 'Review note…',
+                color: annotateStyle.stickyColor,
+            })
+            setOpenStickyId(id)
+            return
+        }
+
+        // ANNOTATE: Place styled text note
         if (mode === 'annotate' && annotateTool === 'text') {
             e.preventDefault()
-            const content = textNoteDraft.trim() || 'Note'
+            const content = annotateStyle.textDraft.trim() || 'Text'
             onAddTextNote({
                 id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                 pageKey: pageItem.key,
                 x: nx,
                 y: ny,
                 text: content,
-                color: drawColor,
-                fontSize: textNoteSize,
+                color: annotateStyle.color,
+                fontSize: annotateStyle.textSize,
+                fontFamily: annotateStyle.textFontFamily,
+                bold: annotateStyle.textBold,
+                italic: annotateStyle.textItalic,
+                bgColor: annotateStyle.textBgColor,
+                opacity: annotateStyle.opacity,
             })
+            return
+        }
+
+        // ANNOTATE: Draw Shapes (Rect / Ellipse / Line / Arrow)
+        if (
+            mode === 'annotate' &&
+            (annotateTool === 'rect' || annotateTool === 'ellipse' || annotateTool === 'line' || annotateTool === 'arrow')
+        ) {
+            e.preventDefault()
+            const pointerId = e.pointerId
+            const el = e.currentTarget
+            const kind: ShapeKind = annotateTool
+            try { el.setPointerCapture(pointerId) } catch { /* ignore */ }
+            let latest = { kind, x1: nx, y1: ny, x2: nx, y2: ny }
+            setDraftShape(latest)
+
+            const onMove = (ev: PointerEvent) => {
+                if (ev.pointerId !== pointerId) return
+                const px = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width))
+                const py = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height))
+                latest = { kind, x1: nx, y1: ny, x2: px, y2: py }
+                setDraftShape(latest)
+            }
+            const onUp = (ev: PointerEvent) => {
+                if (ev.pointerId !== pointerId) return
+                try { if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId) } catch { /* ignore */ }
+                window.removeEventListener('pointermove', onMove)
+                window.removeEventListener('pointerup', onUp)
+                window.removeEventListener('pointercancel', onUp)
+                setDraftShape(null)
+                if (Math.hypot(latest.x2 - latest.x1, latest.y2 - latest.y1) > 0.012) {
+                    onAddShape({
+                        id: `shape-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                        pageKey: pageItem.key,
+                        kind,
+                        x1: latest.x1,
+                        y1: latest.y1,
+                        x2: latest.x2,
+                        y2: latest.y2,
+                        color: annotateStyle.color,
+                        fillColor: kind === 'rect' || kind === 'ellipse' ? annotateStyle.fillColor : null,
+                        strokeWidth: Math.max(0.0015, annotateStyle.strokeWidth / 765),
+                        opacity: annotateStyle.opacity,
+                    })
+                }
+            }
+            window.addEventListener('pointermove', onMove)
+            window.addEventListener('pointerup', onUp)
+            window.addEventListener('pointercancel', onUp)
             return
         }
 
@@ -576,8 +784,9 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
                         id: `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                         pageKey: pageItem.key,
                         tool: annotateTool,
-                        color: drawColor,
-                        width: annotateTool === 'highlight' ? 0.022 : 0.0035,
+                        color: annotateStyle.color,
+                        width: Math.max(0.0015, annotateStyle.strokeWidth / 765),
+                        opacity: annotateStyle.opacity,
                         points: pts,
                     })
                 }
@@ -596,7 +805,7 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
         const startClientY = e.clientY
         const pointerId = e.pointerId
         const el = e.currentTarget
-        const clickedText = hoveredTextIdx !== null ? textItems[hoveredTextIdx] : null
+        const clickedText = hoveredTextRef.current
         try { el.setPointerCapture(pointerId) } catch { /* ignore */ }
 
         let dragged = false
@@ -606,7 +815,7 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
             if (ev.pointerId !== pointerId) return
             if (!dragged && Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY) < 4) return
             dragged = true
-            setHoveredTextIdx(null)
+            updateHoverOverlay(null)
             const curX = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width))
             const curY = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height))
             latest = {
@@ -647,41 +856,89 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
     }, [
         mode,
         annotateTool,
-        drawColor,
-        pendingSignatureUrl,
-        textNoteDraft,
-        textNoteSize,
+        annotateStyle,
         pageItem.key,
-        hoveredTextIdx,
-        textItems,
+        updateHoverOverlay,
         onAddManualRedaction,
         onAddStroke,
+        onAddShape,
         onAddTextNote,
+        onAddStickyNote,
+        onAddStamp,
+        onPlaceImage,
         onPlaceSignature,
     ])
 
-    const startSignatureDrag = (sig: SignatureItem, resize: boolean, e: React.PointerEvent<HTMLElement>) => {
+    const startPointDrag = (
+        origX: number,
+        origY: number,
+        onUpdate: (x: number, y: number) => void,
+        e: React.PointerEvent<HTMLElement>,
+    ) => {
         if (e.button !== 0 || !wrapperRef.current) return
         e.preventDefault()
         e.stopPropagation()
         const rect = wrapperRef.current.getBoundingClientRect()
         const startX = e.clientX
         const startY = e.clientY
-        const orig = { ...sig }
         const pointerId = e.pointerId
+        let snapshotted = false
 
         const onMove = (ev: PointerEvent) => {
             if (ev.pointerId !== pointerId) return
+            if (!snapshotted) {
+                if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 3) return
+                snapshotted = true
+                onSnapshotBeforeDrag()
+            }
+            const dx = (ev.clientX - startX) / rect.width
+            const dy = (ev.clientY - startY) / rect.height
+            onUpdate(Math.max(0, Math.min(0.95, origX + dx)), Math.max(0, Math.min(0.95, origY + dy)))
+        }
+        const onUp = (ev: PointerEvent) => {
+            if (ev.pointerId !== pointerId) return
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+            window.removeEventListener('pointercancel', onUp)
+        }
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+        window.addEventListener('pointercancel', onUp)
+    }
+
+    const startBoxDrag = (
+        orig: { x: number; y: number; w: number; h: number },
+        resize: boolean,
+        keepAspect: boolean,
+        onUpdate: (x: number, y: number, w?: number, h?: number) => void,
+        e: React.PointerEvent<HTMLElement>,
+    ) => {
+        if (e.button !== 0 || !wrapperRef.current) return
+        e.preventDefault()
+        e.stopPropagation()
+        const rect = wrapperRef.current.getBoundingClientRect()
+        const startX = e.clientX
+        const startY = e.clientY
+        const pointerId = e.pointerId
+        let snapshotted = false
+
+        const onMove = (ev: PointerEvent) => {
+            if (ev.pointerId !== pointerId) return
+            if (!snapshotted) {
+                if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 3) return
+                snapshotted = true
+                onSnapshotBeforeDrag()
+            }
             const dx = (ev.clientX - startX) / rect.width
             const dy = (ev.clientY - startY) / rect.height
             if (resize) {
-                const nw = Math.max(0.08, Math.min(1 - orig.x, orig.w + dx))
-                const aspect = orig.h / orig.w
-                const nh = Math.max(0.03, Math.min(1 - orig.y, nw * aspect))
-                onMoveSignature(sig.id, orig.x, orig.y, nw, nh)
+                const nw = Math.max(0.06, Math.min(1 - orig.x, orig.w + dx))
+                const nh = keepAspect
+                    ? Math.max(0.03, Math.min(1 - orig.y, nw * (orig.h / orig.w)))
+                    : Math.max(0.03, Math.min(1 - orig.y, orig.h + dy))
+                onUpdate(orig.x, orig.y, nw, nh)
             } else {
-                onMoveSignature(
-                    sig.id,
+                onUpdate(
                     Math.max(0, Math.min(1 - orig.w, orig.x + dx)),
                     Math.max(0, Math.min(1 - orig.h, orig.y + dy)),
                 )
@@ -698,7 +955,6 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
         window.addEventListener('pointercancel', onUp)
     }
 
-    const hoveredText = mode === 'redact' && hoveredTextIdx !== null ? textItems[hoveredTextIdx] : null
     const pageNumLabel = pageNumbers.enabled
         ? formatPageNumberLabel(pageNumbers.format, pageNumbers.startAt + displayIndex, totalPages)
         : null
@@ -714,38 +970,194 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
                         ? 'top-3 right-5'
                         : 'bottom-3 left-1/2 -translate-x-1/2'
 
+    const isEraser = mode === 'annotate' && annotateTool === 'eraser'
+
     const cursorClass =
         mode === 'redact'
-            ? hoveredText
-                ? 'cursor-text'
-                : 'cursor-crosshair'
+            ? 'cursor-crosshair'
             : mode === 'annotate'
                 ? annotateTool === 'text'
                     ? 'cursor-text'
-                    : annotateTool === 'pen' || annotateTool === 'highlight' || (annotateTool === 'sign' && pendingSignatureUrl)
-                        ? 'cursor-crosshair'
-                        : ''
+                    : annotateTool === 'select'
+                        ? 'cursor-default'
+                        : annotateTool === 'eraser'
+                            ? 'cursor-pointer'
+                            : annotateTool === 'pen' ||
+                                annotateTool === 'highlight' ||
+                                annotateTool === 'rect' ||
+                                annotateTool === 'ellipse' ||
+                                annotateTool === 'line' ||
+                                annotateTool === 'arrow' ||
+                                annotateTool === 'sticky' ||
+                                annotateTool === 'stamp' ||
+                                (annotateTool === 'image' && annotateStyle.pendingImageUrl) ||
+                                (annotateTool === 'sign' && annotateStyle.pendingSignatureUrl)
+                                ? 'cursor-crosshair'
+                                : ''
                 : ''
+
+    const renderSvgShape = (
+        s: { kind: ShapeKind; x1: number; y1: number; x2: number; y2: number; color: string; fillColor: string | null; strokeWidth: number; opacity: number },
+        key: string,
+        onErase?: () => void,
+    ) => {
+        const x1 = s.x1 * 1000
+        const y1 = s.y1 * 1000
+        const x2 = s.x2 * 1000
+        const y2 = s.y2 * 1000
+        const sw = Math.max(1.5, s.strokeWidth * 1000)
+        const common = {
+            stroke: s.color,
+            strokeWidth: sw,
+            strokeOpacity: s.opacity,
+            fill: s.fillColor ?? 'none',
+            fillOpacity: s.fillColor ? s.opacity : 0,
+            className: onErase ? 'pointer-events-auto cursor-pointer hover:opacity-50' : undefined,
+            onClick: onErase
+                ? (e: React.MouseEvent) => {
+                      e.stopPropagation()
+                      onErase()
+                  }
+                : undefined,
+        }
+
+        if (s.kind === 'rect') {
+            return (
+                <rect
+                    key={key}
+                    x={Math.min(x1, x2)}
+                    y={Math.min(y1, y2)}
+                    width={Math.abs(x2 - x1)}
+                    height={Math.abs(y2 - y1)}
+                    {...common}
+                />
+            )
+        }
+        if (s.kind === 'ellipse') {
+            return (
+                <ellipse
+                    key={key}
+                    cx={(x1 + x2) / 2}
+                    cy={(y1 + y2) / 2}
+                    rx={Math.max(1, Math.abs(x2 - x1) / 2)}
+                    ry={Math.max(1, Math.abs(y2 - y1) / 2)}
+                    {...common}
+                />
+            )
+        }
+        if (s.kind === 'line') {
+            return (
+                <line
+                    key={key}
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    strokeLinecap="round"
+                    {...common}
+                />
+            )
+        }
+        const headLen = Math.max(14, sw * 4.2)
+        return (
+            <g key={key} className={common.className} onClick={common.onClick}>
+                <line
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    stroke={s.color}
+                    strokeWidth={sw}
+                    strokeOpacity={s.opacity}
+                    strokeLinecap="round"
+                />
+                <polyline
+                    fill="none"
+                    stroke={s.color}
+                    strokeWidth={sw}
+                    strokeOpacity={s.opacity}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={svgArrowHeadPoints(x1, y1, x2, y2, headLen)}
+                />
+            </g>
+        )
+    }
 
     return (
         <div
             ref={wrapperRef}
             data-canvas-page={displayIndex}
             onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMoveHover}
-            onPointerLeave={() => setHoveredTextIdx(null)}
+            onPointerEnter={() => {
+                if (mode === 'redact' && wrapperRef.current) {
+                    wrapperRectRef.current = wrapperRef.current.getBoundingClientRect()
+                }
+            }}
+            onPointerMove={mode === 'redact' ? handlePointerMoveHover : undefined}
+            onPointerLeave={() => {
+                wrapperRectRef.current = null
+                updateHoverOverlay(null)
+            }}
             style={{ width: dims.w, height: dims.h }}
-            className={`relative bg-white shadow-[0_20px_60px_rgba(0,0,0,0.85)] rounded-sm shrink-0 overflow-hidden ${cursorClass}`}
+            className={`relative bg-white shadow-md rounded-sm shrink-0 overflow-hidden ${cursorClass}`}
         >
             <canvas ref={canvasRef} className="block" />
 
-            {/* Freehand Pen & Highlighter SVG Layer */}
-            {(strokes.length > 0 || draftStroke) && (
+            {/* Inserted Images Layer */}
+            {images.map(imgItem => (
+                <div
+                    key={imgItem.id}
+                    data-overlay-item="true"
+                    onClick={isEraser ? e => { e.stopPropagation(); onRemoveImage(imgItem.id) } : undefined}
+                    onPointerDown={!isEraser ? e => startBoxDrag(imgItem, false, true, (x, y, w, h) => onMoveImage(imgItem.id, x, y, w, h), e) : undefined}
+                    style={{
+                        left: `${imgItem.x * 100}%`,
+                        top: `${imgItem.y * 100}%`,
+                        width: `${imgItem.w * 100}%`,
+                        height: `${imgItem.h * 100}%`,
+                        opacity: imgItem.opacity,
+                    }}
+                    className={`group absolute rounded-sm ${isEraser ? 'cursor-pointer hover:ring-2 hover:ring-red-500' : 'cursor-move hover:ring-1 hover:ring-blue-400'}`}
+                >
+                    <img src={imgItem.dataUrl} alt="Inserted" draggable={false} className="w-full h-full object-contain pointer-events-none" />
+                    <button
+                        type="button"
+                        onClick={e => { e.stopPropagation(); onRemoveImage(imgItem.id) }}
+                        title="Remove image"
+                        className="opacity-0 group-hover:opacity-100 absolute -top-2.5 -right-2.5 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shadow"
+                    >
+                        <X size={11} />
+                    </button>
+                    {!isEraser && (
+                        <div
+                            onPointerDown={e => startBoxDrag(imgItem, true, true, (x, y, w, h) => onMoveImage(imgItem.id, x, y, w, h), e)}
+                            title="Drag to resize"
+                            className="opacity-0 group-hover:opacity-100 absolute -bottom-1 -right-1 w-3 h-3 rounded-sm bg-blue-500 cursor-nwse-resize"
+                        />
+                    )}
+                </div>
+            ))}
+
+            {/* Freehand Pen, Highlighter & Vector Shapes SVG Layer */}
+            {(strokes.length > 0 || shapes.length > 0 || draftStroke || draftShape) && (
                 <svg
                     viewBox="0 0 1000 1000"
                     preserveAspectRatio="none"
                     className="absolute inset-0 w-full h-full pointer-events-none"
                 >
+                    {shapes.map(s => renderSvgShape(s, s.id, isEraser ? () => onRemoveShape(s.id) : undefined))}
+                    {draftShape &&
+                        renderSvgShape(
+                            {
+                                ...draftShape,
+                                color: annotateStyle.color,
+                                fillColor: draftShape.kind === 'rect' || draftShape.kind === 'ellipse' ? annotateStyle.fillColor : null,
+                                strokeWidth: Math.max(0.0015, annotateStyle.strokeWidth / 765),
+                                opacity: annotateStyle.opacity,
+                            },
+                            'draft-shape',
+                        )}
                     {strokes.map(s => (
                         <polyline
                             key={s.id}
@@ -754,45 +1166,170 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
                             strokeWidth={s.width * 1000}
                             strokeLinecap="round"
                             strokeLinejoin="round"
-                            strokeOpacity={s.tool === 'highlight' ? 0.35 : 0.95}
+                            strokeOpacity={s.opacity ?? (s.tool === 'highlight' ? 0.35 : 0.95)}
                             points={s.points.map(p => `${p.x * 1000},${p.y * 1000}`).join(' ')}
+                            className={isEraser ? 'pointer-events-auto cursor-pointer hover:opacity-40' : undefined}
+                            onClick={
+                                isEraser
+                                    ? e => {
+                                          e.stopPropagation()
+                                          onRemoveStroke(s.id)
+                                      }
+                                    : undefined
+                            }
                         />
                     ))}
                     {draftStroke && draftStroke.length >= 2 && (
                         <polyline
                             fill="none"
-                            stroke={drawColor}
-                            strokeWidth={(annotateTool === 'highlight' ? 0.022 : 0.0035) * 1000}
+                            stroke={annotateStyle.color}
+                            strokeWidth={Math.max(0.0015, annotateStyle.strokeWidth / 765) * 1000}
                             strokeLinecap="round"
                             strokeLinejoin="round"
-                            strokeOpacity={annotateTool === 'highlight' ? 0.35 : 0.95}
+                            strokeOpacity={annotateStyle.opacity}
                             points={draftStroke.map(p => `${p.x * 1000},${p.y * 1000}`).join(' ')}
                         />
                     )}
                 </svg>
             )}
 
-            {/* Text Notes Layer */}
-            {textNotes.map(note => (
+            {/* Styled Draggable Text Notes Layer */}
+            {textNotes.map(note => {
+                const familyClass =
+                    note.fontFamily === 'serif' ? 'font-serif' : note.fontFamily === 'mono' ? 'font-mono' : 'font-sans'
+                return (
+                    <div
+                        key={note.id}
+                        data-overlay-item="true"
+                        onClick={isEraser ? e => { e.stopPropagation(); onRemoveTextNote(note.id) } : undefined}
+                        onPointerDown={!isEraser ? e => startPointDrag(note.x, note.y, (x, y) => onMoveTextNote(note.id, x, y), e) : undefined}
+                        style={{
+                            left: `${note.x * 100}%`,
+                            top: `${note.y * 100}%`,
+                            color: note.color,
+                            backgroundColor: note.bgColor ?? undefined,
+                            opacity: note.opacity ?? 1,
+                            fontSize: `${note.fontSize * 1.25 * zoom}px`,
+                        }}
+                        className={`group absolute leading-tight whitespace-nowrap rounded-sm ${note.bgColor ? 'px-1.5 py-0.5' : ''} ${familyClass} ${note.bold ? 'font-bold' : 'font-medium'} ${note.italic ? 'italic' : ''} ${isEraser ? 'cursor-pointer hover:ring-2 hover:ring-red-500' : 'cursor-move hover:ring-1 hover:ring-blue-400/70'}`}
+                    >
+                        <span>{note.text}</span>
+                        <button
+                            type="button"
+                            onClick={e => { e.stopPropagation(); onRemoveTextNote(note.id) }}
+                            title="Remove text"
+                            className="opacity-0 group-hover:opacity-100 absolute -top-3 -right-4 w-4 h-4 rounded-full bg-red-600 text-white flex items-center justify-center shadow"
+                        >
+                            <X size={10} />
+                        </button>
+                    </div>
+                )
+            })}
+
+            {/* Pinned Sticky Comment Notes Layer */}
+            {stickyNotes.map(sticky => {
+                const isOpen = openStickyId === sticky.id
+                return (
+                    <div
+                        key={sticky.id}
+                        data-overlay-item="true"
+                        style={{ left: `${sticky.x * 100}%`, top: `${sticky.y * 100}%` }}
+                        className="absolute z-20"
+                    >
+                        <div
+                            onPointerDown={!isEraser ? e => startPointDrag(sticky.x, sticky.y, (x, y) => onMoveStickyNote(sticky.id, x, y), e) : undefined}
+                            onClick={e => {
+                                e.stopPropagation()
+                                if (isEraser) {
+                                    onRemoveStickyNote(sticky.id)
+                                    return
+                                }
+                                setOpenStickyId(curr => (curr === sticky.id ? null : sticky.id))
+                            }}
+                            style={{ backgroundColor: sticky.color }}
+                            title={sticky.text}
+                            className={`w-6 h-6 rounded-md shadow-md flex items-center justify-center text-neutral-900 ${isEraser ? 'cursor-pointer ring-2 ring-red-500/80' : 'cursor-pointer hover:scale-105'}`}
+                        >
+                            <MessageSquare size={12} />
+                        </div>
+                        {isOpen && !isEraser && (
+                            <div
+                                onClick={e => e.stopPropagation()}
+                                style={{ backgroundColor: sticky.color }}
+                                className="mt-1 w-48 rounded-md p-2 shadow-xl text-neutral-900 space-y-1.5"
+                            >
+                                <div className="flex items-center justify-between">
+                                    <span className="text-[10px] font-semibold uppercase tracking-wide opacity-70">Note</span>
+                                    <div className="flex items-center gap-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setOpenStickyId(null)
+                                                onRemoveStickyNote(sticky.id)
+                                            }}
+                                            title="Delete note"
+                                            className="p-0.5 rounded hover:bg-black/15 text-red-700"
+                                        >
+                                            <Trash2 size={11} />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setOpenStickyId(null)}
+                                            title="Collapse"
+                                            className="p-0.5 rounded hover:bg-black/15"
+                                        >
+                                            <X size={11} />
+                                        </button>
+                                    </div>
+                                </div>
+                                <textarea
+                                    rows={3}
+                                    value={sticky.text}
+                                    onChange={e => onUpdateStickyNote(sticky.id, e.target.value)}
+                                    className="w-full bg-white/60 rounded p-1.5 text-[11px] text-neutral-900 focus:outline-none resize-none select-text"
+                                />
+                            </div>
+                        )}
+                    </div>
+                )
+            })}
+
+            {/* Stamps Layer */}
+            {stamps.map(stamp => (
                 <div
-                    key={note.id}
+                    key={stamp.id}
+                    data-overlay-item="true"
+                    onClick={isEraser ? e => { e.stopPropagation(); onRemoveStamp(stamp.id) } : undefined}
+                    onPointerDown={!isEraser ? e => startBoxDrag(stamp, false, false, (x, y, w, h) => onMoveStamp(stamp.id, x, y, w, h), e) : undefined}
                     style={{
-                        left: `${note.x * 100}%`,
-                        top: `${note.y * 100}%`,
-                        color: note.color,
-                        fontSize: `${note.fontSize * 1.25 * zoom}px`,
+                        left: `${stamp.x * 100}%`,
+                        top: `${stamp.y * 100}%`,
+                        width: `${stamp.w * 100}%`,
+                        height: `${stamp.h * 100}%`,
+                        transform: `rotate(${stamp.rotation}deg)`,
+                        borderColor: stamp.color,
+                        color: stamp.color,
                     }}
-                    className="group absolute font-sans font-semibold leading-none whitespace-nowrap"
+                    className={`group absolute border-2 rounded-sm flex items-center justify-center font-sans font-extrabold uppercase tracking-widest opacity-90 select-none ${isEraser ? 'cursor-pointer hover:opacity-50' : 'cursor-move hover:ring-1 hover:ring-blue-400'}`}
                 >
-                    <span>{note.text}</span>
+                    <span style={{ fontSize: `${Math.max(10, Math.round(dims.h * stamp.h * 0.42))}px` }} className="truncate px-1.5 pointer-events-none">
+                        {stamp.label}
+                    </span>
                     <button
                         type="button"
-                        onClick={e => { e.stopPropagation(); onRemoveTextNote(note.id) }}
-                        title="Remove text"
-                        className="opacity-0 group-hover:opacity-100 absolute -top-3 -right-4 w-4 h-4 rounded-full bg-red-600 text-white flex items-center justify-center shadow"
+                        onClick={e => { e.stopPropagation(); onRemoveStamp(stamp.id) }}
+                        title="Remove stamp"
+                        className="opacity-0 group-hover:opacity-100 absolute -top-2.5 -right-2.5 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shadow"
                     >
-                        <X size={10} />
+                        <X size={11} />
                     </button>
+                    {!isEraser && (
+                        <div
+                            onPointerDown={e => startBoxDrag(stamp, true, false, (x, y, w, h) => onMoveStamp(stamp.id, x, y, w, h), e)}
+                            title="Drag to resize"
+                            className="opacity-0 group-hover:opacity-100 absolute -bottom-1 -right-1 w-3 h-3 rounded-sm bg-blue-500 cursor-nwse-resize"
+                        />
+                    )}
                 </div>
             ))}
 
@@ -800,15 +1337,16 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
             {signatures.map(sig => (
                 <div
                     key={sig.id}
-                    data-sig-item="true"
-                    onPointerDown={e => startSignatureDrag(sig, false, e)}
+                    data-overlay-item="true"
+                    onClick={isEraser ? e => { e.stopPropagation(); onRemoveSignature(sig.id) } : undefined}
+                    onPointerDown={!isEraser ? e => startBoxDrag(sig, false, true, (x, y, w, h) => onMoveSignature(sig.id, x, y, w, h), e) : undefined}
                     style={{
                         left: `${sig.x * 100}%`,
                         top: `${sig.y * 100}%`,
                         width: `${sig.w * 100}%`,
                         height: `${sig.h * 100}%`,
                     }}
-                    className="group absolute cursor-move hover:ring-1 hover:ring-blue-400 rounded-sm"
+                    className={`group absolute rounded-sm ${isEraser ? 'cursor-pointer hover:ring-2 hover:ring-red-500' : 'cursor-move hover:ring-1 hover:ring-blue-400'}`}
                 >
                     <img src={sig.dataUrl} alt="Signature" draggable={false} className="w-full h-full object-contain pointer-events-none" />
                     <button
@@ -819,11 +1357,13 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
                     >
                         <X size={11} />
                     </button>
-                    <div
-                        onPointerDown={e => startSignatureDrag(sig, true, e)}
-                        title="Drag to resize"
-                        className="opacity-0 group-hover:opacity-100 absolute -bottom-1 -right-1 w-3 h-3 rounded-sm bg-blue-500 cursor-nwse-resize"
-                    />
+                    {!isEraser && (
+                        <div
+                            onPointerDown={e => startBoxDrag(sig, true, true, (x, y, w, h) => onMoveSignature(sig.id, x, y, w, h), e)}
+                            title="Drag to resize"
+                            className="opacity-0 group-hover:opacity-100 absolute -bottom-1 -right-1 w-3 h-3 rounded-sm bg-blue-500 cursor-nwse-resize"
+                        />
+                    )}
                 </div>
             ))}
 
@@ -854,18 +1394,12 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
                 </div>
             )}
 
-            {/* iLovePDF-style live text hover highlight */}
-            {hoveredText && !draftBox && (
-                <div
-                    style={{
-                        left: `${Math.max(0, hoveredText.x - 0.004) * 100}%`,
-                        top: `${Math.max(0, hoveredText.y - 0.003) * 100}%`,
-                        width: `${Math.min(1, hoveredText.w + 0.008) * 100}%`,
-                        height: `${Math.min(1, hoveredText.h + 0.006) * 100}%`,
-                    }}
-                    className="absolute bg-red-500/25 ring-1 ring-red-400/90 pointer-events-none rounded-[1px]"
-                />
-            )}
+            {/* iLovePDF-style live text hover highlight (DOM-direct, zero React re-renders) */}
+            <div
+                ref={hoverBoxRef}
+                style={{ display: 'none' }}
+                className="absolute bg-red-500/25 ring-1 ring-red-400/90 pointer-events-none rounded-[1px]"
+            />
 
             {/* Search match highlights */}
             {mode === 'redact' && matches.map(m => {
@@ -945,13 +1479,14 @@ export default function PdfStudio({
     const [loadError, setLoadError] = useState<string | null>(null)
     const [loading, setLoading] = useState(true)
 
-    const [mode, setMode] = useState<StudioMode>('redact')
+    const [mode, setMode] = useState<StudioMode>('organize')
     const [pages, setPages] = useState<PageItem[]>([])
     const [activeIndex, setActiveIndex] = useState(0)
     const [zoom, setZoom] = useState(1.0)
 
     // Redaction state
     const [textIndex, setTextIndex] = useState<TextItemBox[]>([])
+    const indexedSourcesRef = useRef<Set<string>>(new Set())
     const [searchQuery, setSearchQuery] = useState('')
     const [activePattern, setActivePattern] = useState<string | null>(null)
     const [redactions, setRedactions] = useState<RedactionBox[]>([])
@@ -963,16 +1498,33 @@ export default function PdfStudio({
     const [confirmRevert, setConfirmRevert] = useState(false)
     const [mergingPdf, setMergingPdf] = useState(false)
 
-    // Annotate & Sign state
+    // Annotate & Sign state (unified snapshot with full Undo / Redo + Revert to Original)
     const [annotateTool, setAnnotateTool] = useState<AnnotateTool>('pen')
     const [drawColor, setDrawColor] = useState('#111111')
-    const [strokes, setStrokes] = useState<StrokeItem[]>([])
-    const [textNotes, setTextNotes] = useState<TextNoteItem[]>([])
+    const [shapeFillColor, setShapeFillColor] = useState<string | null>(null)
+    const [strokeWidth, setStrokeWidth] = useState(3) // px
+    const [drawOpacity, setDrawOpacity] = useState(0.95)
     const [textNoteDraft, setTextNoteDraft] = useState('')
     const [textNoteSize, setTextNoteSize] = useState(14)
-    const [signatures, setSignatures] = useState<SignatureItem[]>([])
+    const [textFontFamily, setTextFontFamily] = useState<TextFontFamily>('sans')
+    const [textBold, setTextBold] = useState(true)
+    const [textItalic, setTextItalic] = useState(false)
+    const [textBgColor, setTextBgColor] = useState<string | null>(null)
+    const [stickyDraft, setStickyDraft] = useState('')
+    const [stickyColor, setStickyColor] = useState(STICKY_COLORS[0])
+    const [stampLabel, setStampLabel] = useState('APPROVED')
+    const [stampColor, setStampColor] = useState('#16a34a')
+    const [stampRotation, setStampRotation] = useState(-12)
+    const [pendingImageUrl, setPendingImageUrl] = useState<string | null>(null)
     const [pendingSignatureUrl, setPendingSignatureUrl] = useState<string | null>(null)
     const [showSignatureModal, setShowSignatureModal] = useState(false)
+    const [confirmAnnotateRevert, setConfirmAnnotateRevert] = useState(false)
+    const [annotations, setAnnotations] = useState<AnnotationSnapshot>(EMPTY_ANNOTATIONS)
+    const annotationsRef = useRef<AnnotationSnapshot>(EMPTY_ANNOTATIONS)
+    annotationsRef.current = annotations
+    const [undoStack, setUndoStack] = useState<AnnotationSnapshot[]>([])
+    const [redoStack, setRedoStack] = useState<AnnotationSnapshot[]>([])
+    const { strokes, shapes, textNotes, stickyNotes, stamps, images, signatures } = annotations
     const [watermark, setWatermark] = useState<WatermarkConfig>({
         enabled: false,
         text: 'CONFIDENTIAL',
@@ -1027,9 +1579,10 @@ export default function PdfStudio({
         setPages([])
         setTextIndex([])
         setRedactions([])
-        setStrokes([])
-        setTextNotes([])
-        setSignatures([])
+        setAnnotations(EMPTY_ANNOTATIONS)
+        setUndoStack([])
+        setRedoStack([])
+        setConfirmAnnotateRevert(false)
         setActiveIndex(0)
         setExportNotice(null)
 
@@ -1050,13 +1603,8 @@ export default function PdfStudio({
                     rotation: 0,
                 })),
             )
-            // Unblock first paint immediately — index text in the background
+            // Unblock first paint immediately — text indexing is deferred until Redact mode is opened
             setLoading(false)
-            void indexPdfTextProgressive(
-                source,
-                batch => setTextIndex(prev => [...prev, ...batch]),
-                () => cancelled,
-            )
         }
 
         void run().catch(err => {
@@ -1068,10 +1616,31 @@ export default function PdfStudio({
 
         return () => {
             cancelled = true
+            indexedSourcesRef.current.clear()
             sourcesRef.current.forEach(s => { void s.loadingTask.destroy() })
             sourcesRef.current = new Map()
         }
     }, [path])
+
+    // Lazily index PDF text ONLY when the user enters Redact mode (keeps initial open & Organize 100% lag-free)
+    useEffect(() => {
+        if (mode !== 'redact') return
+        let cancelled = false
+        sources.forEach((source, id) => {
+            if (indexedSourcesRef.current.has(id)) return
+            indexedSourcesRef.current.add(id)
+            void indexPdfTextBackground(
+                source,
+                items => {
+                    if (!cancelled) setTextIndex(prev => [...prev, ...items])
+                },
+                () => cancelled,
+            )
+        })
+        return () => {
+            cancelled = true
+        }
+    }, [mode, sources])
 
     const activePage = pages[activeIndex] ?? null
 
@@ -1086,23 +1655,28 @@ export default function PdfStudio({
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }, [])
 
+    const scrollRafRef = useRef<number | null>(null)
     const handleCenterScroll = useCallback(() => {
-        const container = centerScrollRef.current
-        if (!container || pageElsRef.current.size === 0) return
-        const containerRect = container.getBoundingClientRect()
-        const midY = containerRect.top + containerRect.height * 0.35
-        let bestIdx = 0
-        let bestDist = Infinity
-        pageElsRef.current.forEach((el, idx) => {
-            const rect = el.getBoundingClientRect()
-            const center = rect.top + rect.height / 2
-            const dist = Math.abs(center - midY)
-            if (dist < bestDist) {
-                bestDist = dist
-                bestIdx = idx
-            }
+        if (scrollRafRef.current !== null) return
+        scrollRafRef.current = requestAnimationFrame(() => {
+            scrollRafRef.current = null
+            const container = centerScrollRef.current
+            if (!container || pageElsRef.current.size === 0) return
+            const containerRect = container.getBoundingClientRect()
+            const midY = containerRect.top + containerRect.height * 0.35
+            let bestIdx = 0
+            let bestDist = Infinity
+            pageElsRef.current.forEach((el, idx) => {
+                const rect = el.getBoundingClientRect()
+                const center = rect.top + rect.height / 2
+                const dist = Math.abs(center - midY)
+                if (dist < bestDist) {
+                    bestDist = dist
+                    bestIdx = idx
+                }
+            })
+            setActiveIndex(curr => (curr === bestIdx ? curr : bestIdx))
         })
-        setActiveIndex(curr => (curr === bestIdx ? curr : bestIdx))
     }, [])
 
     // Live search matches mapped onto current page keys
@@ -1195,65 +1769,256 @@ export default function PdfStudio({
         setRedactions(prev => prev.filter(r => r.id !== id))
     }, [])
 
-    // Annotate handlers
-    const addStroke = useCallback((stroke: StrokeItem) => {
-        setStrokes(prev => [...prev, stroke])
+    // Annotate history + handlers (full multi-step Undo / Redo + Revert to Original)
+    const pushUndoSnapshot = useCallback((snap: AnnotationSnapshot) => {
+        setUndoStack(prev => [...prev.slice(-59), snap])
+        setRedoStack([])
     }, [])
 
+    const commitAnnotations = useCallback(
+        (updater: (prev: AnnotationSnapshot) => AnnotationSnapshot) => {
+            const current = annotationsRef.current
+            pushUndoSnapshot(current)
+            setAnnotations(updater(current))
+        },
+        [pushUndoSnapshot],
+    )
+
+    const snapshotBeforeDrag = useCallback(() => {
+        pushUndoSnapshot(annotationsRef.current)
+    }, [pushUndoSnapshot])
+
+    const undoAnnotations = useCallback(() => {
+        setUndoStack(prev => {
+            if (prev.length === 0) return prev
+            const previous = prev[prev.length - 1]
+            setRedoStack(r => [...r.slice(-59), annotationsRef.current])
+            setAnnotations(previous)
+            return prev.slice(0, -1)
+        })
+    }, [])
+
+    const redoAnnotations = useCallback(() => {
+        setRedoStack(prev => {
+            if (prev.length === 0) return prev
+            const next = prev[prev.length - 1]
+            setUndoStack(u => [...u.slice(-59), annotationsRef.current])
+            setAnnotations(next)
+            return prev.slice(0, -1)
+        })
+    }, [])
+
+    const revertAnnotationsToOriginal = useCallback(() => {
+        const hasItems =
+            annotationsRef.current.strokes.length > 0 ||
+            annotationsRef.current.shapes.length > 0 ||
+            annotationsRef.current.textNotes.length > 0 ||
+            annotationsRef.current.stickyNotes.length > 0 ||
+            annotationsRef.current.stamps.length > 0 ||
+            annotationsRef.current.images.length > 0 ||
+            annotationsRef.current.signatures.length > 0
+        if (hasItems) {
+            pushUndoSnapshot(annotationsRef.current)
+            setAnnotations(EMPTY_ANNOTATIONS)
+        }
+        setWatermark(w => ({ ...w, enabled: false }))
+        setPageNumbers(p => ({ ...p, enabled: false }))
+        setConfirmAnnotateRevert(false)
+    }, [pushUndoSnapshot])
+
+    // Keyboard shortcuts: Ctrl+Z (Undo) and Ctrl+Shift+Z / Ctrl+Y (Redo) in Annotate mode
+    useEffect(() => {
+        if (mode !== 'annotate') return
+        const onKeyDown = (e: KeyboardEvent) => {
+            const tag = (e.target as HTMLElement | null)?.tagName
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+            const mod = e.ctrlKey || e.metaKey
+            if (!mod) return
+            const k = e.key.toLowerCase()
+            if (k === 'z' && !e.shiftKey) {
+                e.preventDefault()
+                undoAnnotations()
+            } else if ((k === 'z' && e.shiftKey) || k === 'y') {
+                e.preventDefault()
+                redoAnnotations()
+            }
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+    }, [mode, undoAnnotations, redoAnnotations])
+
+    const addStroke = useCallback((stroke: StrokeItem) => {
+        commitAnnotations(prev => ({ ...prev, strokes: [...prev.strokes, stroke] }))
+    }, [commitAnnotations])
+
+    const removeStroke = useCallback((id: string) => {
+        commitAnnotations(prev => ({ ...prev, strokes: prev.strokes.filter(s => s.id !== id) }))
+    }, [commitAnnotations])
+
+    const addShape = useCallback((shape: ShapeItem) => {
+        commitAnnotations(prev => ({ ...prev, shapes: [...prev.shapes, shape] }))
+    }, [commitAnnotations])
+
+    const removeShape = useCallback((id: string) => {
+        commitAnnotations(prev => ({ ...prev, shapes: prev.shapes.filter(s => s.id !== id) }))
+    }, [commitAnnotations])
+
     const addTextNote = useCallback((note: TextNoteItem) => {
-        setTextNotes(prev => [...prev, note])
+        commitAnnotations(prev => ({ ...prev, textNotes: [...prev.textNotes, note] }))
+    }, [commitAnnotations])
+
+    const moveTextNote = useCallback((id: string, x: number, y: number) => {
+        setAnnotations(prev => ({
+            ...prev,
+            textNotes: prev.textNotes.map(n => (n.id === id ? { ...n, x, y } : n)),
+        }))
     }, [])
 
     const removeTextNote = useCallback((id: string) => {
-        setTextNotes(prev => prev.filter(n => n.id !== id))
+        commitAnnotations(prev => ({ ...prev, textNotes: prev.textNotes.filter(n => n.id !== id) }))
+    }, [commitAnnotations])
+
+    const addStickyNote = useCallback((note: StickyNoteItem) => {
+        commitAnnotations(prev => ({ ...prev, stickyNotes: [...prev.stickyNotes, note] }))
+    }, [commitAnnotations])
+
+    const updateStickyNote = useCallback((id: string, text: string) => {
+        setAnnotations(prev => ({
+            ...prev,
+            stickyNotes: prev.stickyNotes.map(n => (n.id === id ? { ...n, text } : n)),
+        }))
     }, [])
+
+    const moveStickyNote = useCallback((id: string, x: number, y: number) => {
+        setAnnotations(prev => ({
+            ...prev,
+            stickyNotes: prev.stickyNotes.map(n => (n.id === id ? { ...n, x, y } : n)),
+        }))
+    }, [])
+
+    const removeStickyNote = useCallback((id: string) => {
+        commitAnnotations(prev => ({ ...prev, stickyNotes: prev.stickyNotes.filter(n => n.id !== id) }))
+    }, [commitAnnotations])
+
+    const addStamp = useCallback((stamp: StampItem) => {
+        commitAnnotations(prev => ({ ...prev, stamps: [...prev.stamps, stamp] }))
+    }, [commitAnnotations])
+
+    const moveStamp = useCallback((id: string, x: number, y: number, w?: number, h?: number) => {
+        setAnnotations(prev => ({
+            ...prev,
+            stamps: prev.stamps.map(s => (s.id === id ? { ...s, x, y, w: w ?? s.w, h: h ?? s.h } : s)),
+        }))
+    }, [])
+
+    const removeStamp = useCallback((id: string) => {
+        commitAnnotations(prev => ({ ...prev, stamps: prev.stamps.filter(s => s.id !== id) }))
+    }, [commitAnnotations])
+
+    const handlePickInsertImage = useCallback(async () => {
+        try {
+            const picked = await open({
+                multiple: false,
+                filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+            })
+            if (!picked || Array.isArray(picked)) return
+            const raw = await invoke<ArrayBuffer | number[]>('read_image_preview', { path: picked })
+            const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw)
+            const lower = picked.toLowerCase()
+            const mime = lower.endsWith('.png') ? 'image/png' : lower.endsWith('.webp') ? 'image/webp' : 'image/jpeg'
+            const dataUrl = await bytesToDataUrl(bytes, mime)
+            if (dataUrl) {
+                setPendingImageUrl(dataUrl)
+                setAnnotateTool('image')
+            }
+        } catch (err) {
+            setExportNotice({ type: 'err', message: String(err) })
+        }
+    }, [])
+
+    const placeImage = useCallback((pageKey: string, x: number, y: number) => {
+        if (!pendingImageUrl) return
+        commitAnnotations(prev => ({
+            ...prev,
+            images: [
+                ...prev.images,
+                {
+                    id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    pageKey,
+                    x,
+                    y,
+                    w: 0.28,
+                    h: 0.2,
+                    dataUrl: pendingImageUrl,
+                    opacity: drawOpacity,
+                },
+            ],
+        }))
+    }, [pendingImageUrl, drawOpacity, commitAnnotations])
+
+    const moveImage = useCallback((id: string, x: number, y: number, w?: number, h?: number) => {
+        setAnnotations(prev => ({
+            ...prev,
+            images: prev.images.map(im => (im.id === id ? { ...im, x, y, w: w ?? im.w, h: h ?? im.h } : im)),
+        }))
+    }, [])
+
+    const removeImage = useCallback((id: string) => {
+        commitAnnotations(prev => ({ ...prev, images: prev.images.filter(im => im.id !== id) }))
+    }, [commitAnnotations])
 
     const placeSignature = useCallback((pageKey: string, x: number, y: number) => {
         if (!pendingSignatureUrl) return
-        setSignatures(prev => [
+        commitAnnotations(prev => ({
             ...prev,
-            {
-                id: `sig-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                pageKey,
-                x,
-                y,
-                w: 0.24,
-                h: 0.08,
-                dataUrl: pendingSignatureUrl,
-            },
-        ])
-    }, [pendingSignatureUrl])
+            signatures: [
+                ...prev.signatures,
+                {
+                    id: `sig-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    pageKey,
+                    x,
+                    y,
+                    w: 0.24,
+                    h: 0.08,
+                    dataUrl: pendingSignatureUrl,
+                },
+            ],
+        }))
+    }, [pendingSignatureUrl, commitAnnotations])
 
     const moveSignature = useCallback((id: string, x: number, y: number, w?: number, h?: number) => {
-        setSignatures(prev =>
-            prev.map(s => (s.id === id ? { ...s, x, y, w: w ?? s.w, h: h ?? s.h } : s)),
-        )
+        setAnnotations(prev => ({
+            ...prev,
+            signatures: prev.signatures.map(s => (s.id === id ? { ...s, x, y, w: w ?? s.w, h: h ?? s.h } : s)),
+        }))
     }, [])
 
     const removeSignature = useCallback((id: string) => {
-        setSignatures(prev => prev.filter(s => s.id !== id))
-    }, [])
+        commitAnnotations(prev => ({ ...prev, signatures: prev.signatures.filter(s => s.id !== id) }))
+    }, [commitAnnotations])
 
-    // Organize handlers
-    const rotatePage = (idx: number, delta: number) => {
+    // Organize handlers (stable callbacks so React.memo on PageThumbnail skips unchanged rows)
+    const rotatePage = useCallback((idx: number, delta: number) => {
         setPages(prev => prev.map((p, i) => (i === idx ? { ...p, rotation: (p.rotation + delta + 360) % 360 } : p)))
-    }
-    const movePage = (idx: number, delta: number) => {
-        const nextIdx = idx + delta
-        if (nextIdx < 0 || nextIdx >= pages.length) return
+    }, [])
+    const movePage = useCallback((idx: number, delta: number) => {
         setPages(prev => {
+            const nextIdx = idx + delta
+            if (nextIdx < 0 || nextIdx >= prev.length) return prev
             const copy = prev.slice()
             const [item] = copy.splice(idx, 1)
             copy.splice(nextIdx, 0, item)
+            setActiveIndex(nextIdx)
             return copy
         })
-        setActiveIndex(nextIdx)
-    }
-    const deletePage = (idx: number) => {
-        if (pages.length <= 1) return
-        setPages(prev => prev.filter((_, i) => i !== idx))
-        setActiveIndex(curr => Math.min(curr, pages.length - 2))
-    }
+    }, [])
+    const deletePage = useCallback((idx: number) => {
+        setPages(prev => {
+            if (prev.length <= 1) return prev
+            setActiveIndex(curr => Math.min(curr, prev.length - 2))
+            return prev.filter((_, i) => i !== idx)
+        })
+    }, [])
     const reversePages = () => {
         setPages(prev => prev.slice().reverse())
         setActiveIndex(curr => Math.max(0, pages.length - 1 - curr))
@@ -1297,11 +2062,6 @@ export default function PdfStudio({
                         rotation: 0,
                     })
                 }
-                void indexPdfTextProgressive(
-                    source,
-                    batch => setTextIndex(prev => [...prev, ...batch]),
-                    () => !sourcesRef.current.has(sid),
-                )
             }
 
             sourcesRef.current = nextMap
@@ -1370,6 +2130,8 @@ export default function PdfStudio({
         let latestPos = { x: startX, y: startY }
 
         const captureThumb = () => {
+            const img = sourceCard.querySelector('img')
+            if (img?.src) return img.src
             const canvas = sourceCard.querySelector('canvas')
             if (!canvas) return null
             try { return canvas.toDataURL('image/jpeg', 0.82) } catch { return null }
@@ -1419,12 +2181,13 @@ export default function PdfStudio({
             }
         }
 
-        const onUp = (ev: PointerEvent) => {
-            if (ev.pointerId !== pointerId) return
+        const onUp = (ev?: Event) => {
+            if (ev instanceof PointerEvent && ev.pointerId !== pointerId) return
             if (rafId !== null) cancelAnimationFrame(rafId)
             window.removeEventListener('pointermove', onMove)
             window.removeEventListener('pointerup', onUp)
             window.removeEventListener('pointercancel', onUp)
+            window.removeEventListener('blur', onUp)
             setDragReorder(null)
             if (!active || currentOver === fromIdx) return
             setPages(prev => {
@@ -1439,6 +2202,7 @@ export default function PdfStudio({
         window.addEventListener('pointermove', onMove)
         window.addEventListener('pointerup', onUp)
         window.addEventListener('pointercancel', onUp)
+        window.addEventListener('blur', onUp)
     }, [pages.length])
 
     // Real local export (full document or selected pages only)
@@ -1468,7 +2232,11 @@ export default function PdfStudio({
                 pages,
                 redactions,
                 strokes,
+                shapes,
                 textNotes,
+                stickyNotes,
+                stamps,
+                images,
                 signatures,
                 watermark,
                 pageNumbers,
@@ -1597,6 +2365,98 @@ export default function PdfStudio({
         return map
     }, [signatures])
 
+    const shapesByPageKey = useMemo(() => {
+        const map = new Map<string, ShapeItem[]>()
+        for (const s of shapes) {
+            const arr = map.get(s.pageKey)
+            if (arr) arr.push(s)
+            else map.set(s.pageKey, [s])
+        }
+        return map
+    }, [shapes])
+
+    const stickiesByPageKey = useMemo(() => {
+        const map = new Map<string, StickyNoteItem[]>()
+        for (const n of stickyNotes) {
+            const arr = map.get(n.pageKey)
+            if (arr) arr.push(n)
+            else map.set(n.pageKey, [n])
+        }
+        return map
+    }, [stickyNotes])
+
+    const stampsByPageKey = useMemo(() => {
+        const map = new Map<string, StampItem[]>()
+        for (const s of stamps) {
+            const arr = map.get(s.pageKey)
+            if (arr) arr.push(s)
+            else map.set(s.pageKey, [s])
+        }
+        return map
+    }, [stamps])
+
+    const imagesByPageKey = useMemo(() => {
+        const map = new Map<string, ImageOverlayItem[]>()
+        for (const im of images) {
+            const arr = map.get(im.pageKey)
+            if (arr) arr.push(im)
+            else map.set(im.pageKey, [im])
+        }
+        return map
+    }, [images])
+
+    const annotateStyle = useMemo<AnnotateStyleConfig>(
+        () => ({
+            color: drawColor,
+            fillColor: shapeFillColor,
+            strokeWidth,
+            opacity: drawOpacity,
+            textDraft: textNoteDraft,
+            textSize: textNoteSize,
+            textFontFamily,
+            textBold,
+            textItalic,
+            textBgColor,
+            stickyDraft,
+            stickyColor,
+            stampLabel,
+            stampColor,
+            stampRotation,
+            pendingSignatureUrl,
+            pendingImageUrl,
+        }),
+        [
+            drawColor,
+            shapeFillColor,
+            strokeWidth,
+            drawOpacity,
+            textNoteDraft,
+            textNoteSize,
+            textFontFamily,
+            textBold,
+            textItalic,
+            textBgColor,
+            stickyDraft,
+            stickyColor,
+            stampLabel,
+            stampColor,
+            stampRotation,
+            pendingSignatureUrl,
+            pendingImageUrl,
+        ],
+    )
+
+    const totalAnnotationsCount =
+        strokes.length +
+        shapes.length +
+        textNotes.length +
+        stickyNotes.length +
+        stamps.length +
+        images.length +
+        signatures.length
+
+    const annotateModified = totalAnnotationsCount > 0 || watermark.enabled || pageNumbers.enabled
+
     const organizeModified =
         primarySource !== null &&
         (pages.length !== primarySource.pdfjsDoc.numPages ||
@@ -1620,10 +2480,10 @@ export default function PdfStudio({
                     <div className="flex items-center gap-0.5 bg-[#161616] p-0.5 rounded-md shrink-0">
                         {(
                             [
-                                { id: 'redact', label: 'Redact', icon: EyeOff },
                                 { id: 'organize', label: 'Organize', icon: Layers },
                                 { id: 'annotate', label: 'Annotate', icon: Highlighter },
                                 { id: 'protect', label: 'Protect', icon: Lock },
+                                { id: 'redact', label: 'Redact', icon: EyeOff },
                             ] as const
                         ).map(tab => {
                             const Icon = tab.icon
@@ -1633,21 +2493,14 @@ export default function PdfStudio({
                                     key={tab.id}
                                     type="button"
                                     onClick={() => setMode(tab.id)}
-                                    className={`relative h-7 px-3 rounded text-xs flex items-center gap-1.5 transition-colors duration-100 ${
+                                    className={`h-7 px-3 rounded text-xs flex items-center gap-1.5 transition-none ${
                                         active
-                                            ? 'text-white font-medium'
+                                            ? 'bg-[#262626] text-white font-medium'
                                             : 'text-neutral-400 hover:text-neutral-200'
                                     }`}
                                 >
-                                    {active && (
-                                        <motion.span
-                                            layoutId="pdf-studio-mode-pill"
-                                            transition={{ type: 'spring', stiffness: 520, damping: 38, mass: 0.7 }}
-                                            className="absolute inset-0 rounded bg-[#262626]"
-                                        />
-                                    )}
-                                    <Icon size={13} className="relative z-10" />
-                                    <span className="relative z-10">{tab.label}</span>
+                                    <Icon size={13} />
+                                    <span>{tab.label}</span>
                                 </button>
                             )
                         })}
@@ -1656,36 +2509,30 @@ export default function PdfStudio({
 
                 {/* Right: Status Toast + File Name + Page Counter + Zoom + Export */}
                 <div className="flex items-center gap-2.5 shrink-0">
-                    <AnimatePresence>
-                        {exportNotice && (
-                            <motion.div
-                                initial={{ opacity: 0, x: 8, scale: 0.96 }}
-                                animate={{ opacity: 1, x: 0, scale: 1 }}
-                                exit={{ opacity: 0, x: 8, scale: 0.96 }}
-                                transition={{ duration: 0.14 }}
-                                className={`flex items-center gap-2 px-2.5 py-1 rounded text-[11px] ${
-                                    exportNotice.type === 'ok'
-                                        ? 'bg-emerald-500/15 text-emerald-300'
-                                        : 'bg-red-500/15 text-red-300'
-                                }`}
-                            >
-                                {exportNotice.type === 'ok' && <Check size={12} />}
-                                <span className="max-w-[180px] truncate">{exportNotice.message}</span>
-                                {exportNotice.path && (
-                                    <button
-                                        type="button"
-                                        onClick={() => window.electron.send('toMain', { type: 'openFile', path: exportNotice.path! })}
-                                        className="underline text-emerald-200 hover:text-white"
-                                    >
-                                        Show
-                                    </button>
-                                )}
-                                <button type="button" onClick={() => setExportNotice(null)} className="opacity-70 hover:opacity-100">
-                                    <X size={11} />
+                    {exportNotice && (
+                        <div
+                            className={`flex items-center gap-2 px-2.5 py-1 rounded text-[11px] ${
+                                exportNotice.type === 'ok'
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : 'bg-red-500/15 text-red-300'
+                            }`}
+                        >
+                            {exportNotice.type === 'ok' && <Check size={12} />}
+                            <span className="max-w-[180px] truncate">{exportNotice.message}</span>
+                            {exportNotice.path && (
+                                <button
+                                    type="button"
+                                    onClick={() => window.electron.send('toMain', { type: 'openFile', path: exportNotice.path! })}
+                                    className="underline text-emerald-200 hover:text-white"
+                                >
+                                    Show
                                 </button>
-                            </motion.div>
-                        )}
-                    </AnimatePresence>
+                            )}
+                            <button type="button" onClick={() => setExportNotice(null)} className="opacity-70 hover:opacity-100">
+                                <X size={11} />
+                            </button>
+                        </div>
+                    )}
 
                     {primarySource && (
                         <>
@@ -1762,13 +2609,11 @@ export default function PdfStudio({
                                 canMoveUp={idx > 0}
                                 canMoveDown={idx < pages.length - 1}
                                 canDelete={pages.length > 1}
-                                onSelect={() => scrollToPage(idx)}
-                                onPointerDownReorder={e => startThumbnailDrag(idx, e)}
-                                onRotateLeft={() => rotatePage(idx, -90)}
-                                onRotateRight={() => rotatePage(idx, 90)}
-                                onMoveUp={() => movePage(idx, -1)}
-                                onMoveDown={() => movePage(idx, 1)}
-                                onDelete={() => deletePage(idx)}
+                                onSelect={scrollToPage}
+                                onPointerDownReorder={startThumbnailDrag}
+                                onRotate={rotatePage}
+                                onMove={movePage}
+                                onDelete={deletePage}
                             />
                         )
                     })}
@@ -1804,25 +2649,41 @@ export default function PdfStudio({
                                     zoom={zoom}
                                     mode={mode}
                                     annotateTool={annotateTool}
-                                    drawColor={drawColor}
-                                    pendingSignatureUrl={pendingSignatureUrl}
-                                    textNoteDraft={textNoteDraft}
-                                    textNoteSize={textNoteSize}
+                                    annotateStyle={annotateStyle}
                                     solidPreview={solidPreview}
                                     textItems={textBySourcePage.get(`${pageItem.sourceId}:${pageItem.originalPage}`) ?? EMPTY_TEXT}
                                     matches={matchesByPageKey.get(pageItem.key) ?? EMPTY_MATCHES}
                                     redactions={redactionsByPageKey.get(pageItem.key) ?? EMPTY_REDACTIONS}
                                     strokes={strokesByPageKey.get(pageItem.key) ?? EMPTY_STROKES}
+                                    shapes={shapesByPageKey.get(pageItem.key) ?? EMPTY_SHAPES}
                                     textNotes={notesByPageKey.get(pageItem.key) ?? EMPTY_NOTES}
+                                    stickyNotes={stickiesByPageKey.get(pageItem.key) ?? EMPTY_STICKIES}
+                                    stamps={stampsByPageKey.get(pageItem.key) ?? EMPTY_STAMPS}
+                                    images={imagesByPageKey.get(pageItem.key) ?? EMPTY_IMAGES}
                                     signatures={sigsByPageKey.get(pageItem.key) ?? EMPTY_SIGS}
                                     watermark={watermark}
                                     pageNumbers={pageNumbers}
                                     onAddMatchRedaction={addRedactionFromMatch}
                                     onAddManualRedaction={addManualRedaction}
                                     onRemoveRedaction={removeRedaction}
+                                    onSnapshotBeforeDrag={snapshotBeforeDrag}
                                     onAddStroke={addStroke}
+                                    onRemoveStroke={removeStroke}
+                                    onAddShape={addShape}
+                                    onRemoveShape={removeShape}
                                     onAddTextNote={addTextNote}
+                                    onMoveTextNote={moveTextNote}
                                     onRemoveTextNote={removeTextNote}
+                                    onAddStickyNote={addStickyNote}
+                                    onUpdateStickyNote={updateStickyNote}
+                                    onMoveStickyNote={moveStickyNote}
+                                    onRemoveStickyNote={removeStickyNote}
+                                    onAddStamp={addStamp}
+                                    onMoveStamp={moveStamp}
+                                    onRemoveStamp={removeStamp}
+                                    onPlaceImage={placeImage}
+                                    onMoveImage={moveImage}
+                                    onRemoveImage={removeImage}
                                     onPlaceSignature={placeSignature}
                                     onMoveSignature={moveSignature}
                                     onRemoveSignature={removeSignature}
@@ -1834,16 +2695,7 @@ export default function PdfStudio({
                 </main>
 
                 {/* Right Pane: Contextual Tool Inspector */}
-                <aside className="w-72 shrink-0 bg-[#0e0e0e] overflow-y-auto custom-scrollbar p-4 flex flex-col">
-                    <AnimatePresence mode="wait" initial={false}>
-                        <motion.div
-                            key={mode}
-                            initial={{ opacity: 0, y: 5 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, y: -4 }}
-                            transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
-                            className="flex flex-col gap-4 flex-1"
-                        >
+                <aside className="w-72 shrink-0 bg-[#0e0e0e] overflow-y-auto custom-scrollbar p-4 flex flex-col gap-4">
                     {/* REDACT INSPECTOR */}
                     {mode === 'redact' && (
                         <>
@@ -2184,16 +3036,99 @@ export default function PdfStudio({
 
                     {/* ANNOTATE & SIGN INSPECTOR */}
                     {mode === 'annotate' && (
-                        <div className="space-y-4">
-                            {/* Drawing / Text / Sign Tool Picker */}
+                        <div className="space-y-3.5">
+                            {/* Undo / Redo + Revert to Original */}
+                            <div className="space-y-2">
+                                <div className="grid grid-cols-2 gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={undoAnnotations}
+                                        disabled={undoStack.length === 0}
+                                        title="Undo (Ctrl+Z)"
+                                        className="py-1.5 px-2.5 rounded-lg bg-[#141414] hover:bg-[#1c1c1c] disabled:opacity-35 text-xs text-neutral-200 flex items-center justify-center gap-1.5 transition-none"
+                                    >
+                                        <Undo2 size={13} />
+                                        <span>Undo</span>
+                                        {undoStack.length > 0 && (
+                                            <span className="text-[10px] font-mono text-neutral-500 tabular-nums">({undoStack.length})</span>
+                                        )}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={redoAnnotations}
+                                        disabled={redoStack.length === 0}
+                                        title="Redo (Ctrl+Shift+Z)"
+                                        className="py-1.5 px-2.5 rounded-lg bg-[#141414] hover:bg-[#1c1c1c] disabled:opacity-35 text-xs text-neutral-200 flex items-center justify-center gap-1.5 transition-none"
+                                    >
+                                        <Redo2 size={13} />
+                                        <span>Redo</span>
+                                        {redoStack.length > 0 && (
+                                            <span className="text-[10px] font-mono text-neutral-500 tabular-nums">({redoStack.length})</span>
+                                        )}
+                                    </button>
+                                </div>
+
+                                {!confirmAnnotateRevert ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => setConfirmAnnotateRevert(true)}
+                                        disabled={!annotateModified}
+                                        className="w-full py-2 px-3 rounded-lg bg-[#141414] hover:bg-[#1c1c1c] disabled:opacity-35 text-xs text-neutral-300 hover:text-white flex items-center justify-center gap-1.5 transition-none"
+                                    >
+                                        <Undo2 size={13} />
+                                        <span>Revert to original</span>
+                                    </button>
+                                ) : (
+                                    <div className="rounded-lg bg-[#1c1313] p-2.5 space-y-2">
+                                        <p className="text-[11px] text-neutral-200 text-center">
+                                            Are you sure? All annotations will be cleared.
+                                        </p>
+                                        <div className="grid grid-cols-2 gap-1.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => setConfirmAnnotateRevert(false)}
+                                                className="py-1.5 rounded bg-[#1f1f1f] hover:bg-[#2a2a2a] text-[11px] text-neutral-300 transition-none"
+                                            >
+                                                Cancel
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={revertAnnotationsToOriginal}
+                                                className="py-1.5 rounded bg-red-600/85 hover:bg-red-500 text-[11px] text-white font-medium transition-none"
+                                            >
+                                                Yes, revert
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Advanced Tool Palette */}
                             <div className="bg-[#141414] rounded-lg p-3.5 space-y-3">
-                                <div className="text-[11px] font-medium text-neutral-400">Tools</div>
+                                <div className="flex items-center justify-between">
+                                    <span className="text-[11px] font-medium text-neutral-400">Tools</span>
+                                    {totalAnnotationsCount > 0 && (
+                                        <span className="text-[10px] font-mono text-neutral-500 tabular-nums">
+                                            {totalAnnotationsCount} {totalAnnotationsCount === 1 ? 'item' : 'items'}
+                                        </span>
+                                    )}
+                                </div>
+
                                 <div className="grid grid-cols-4 gap-1.5">
                                     {(
                                         [
+                                            { id: 'select', label: 'Move', icon: MousePointer2 },
                                             { id: 'pen', label: 'Pen', icon: PenTool },
                                             { id: 'highlight', label: 'Mark', icon: Highlighter },
+                                            { id: 'eraser', label: 'Erase', icon: Eraser },
+                                            { id: 'rect', label: 'Rect', icon: Square },
+                                            { id: 'ellipse', label: 'Circle', icon: Circle },
+                                            { id: 'line', label: 'Line', icon: Minus },
+                                            { id: 'arrow', label: 'Arrow', icon: ArrowUpRight },
                                             { id: 'text', label: 'Text', icon: Type },
+                                            { id: 'sticky', label: 'Note', icon: MessageSquare },
+                                            { id: 'stamp', label: 'Stamp', icon: Stamp },
+                                            { id: 'image', label: 'Image', icon: ImagePlus },
                                             { id: 'sign', label: 'Sign', icon: Signature },
                                         ] as const
                                     ).map(t => {
@@ -2204,13 +3139,22 @@ export default function PdfStudio({
                                                 type="button"
                                                 onClick={() => {
                                                     setAnnotateTool(t.id)
-                                                    if (t.id === 'highlight' && !HIGHLIGHT_COLORS.includes(drawColor)) {
-                                                        setDrawColor(HIGHLIGHT_COLORS[0])
-                                                    } else if ((t.id === 'pen' || t.id === 'text') && !PEN_COLORS.includes(drawColor)) {
-                                                        setDrawColor(PEN_COLORS[0])
+                                                    if (t.id === 'highlight') {
+                                                        if (!HIGHLIGHT_COLORS.includes(drawColor)) setDrawColor(HIGHLIGHT_COLORS[0])
+                                                        setStrokeWidth(w => (w < 10 ? 18 : w))
+                                                        setDrawOpacity(o => (o > 0.5 ? 0.35 : o))
+                                                    } else if (t.id === 'pen' || t.id === 'rect' || t.id === 'ellipse' || t.id === 'line' || t.id === 'arrow' || t.id === 'text') {
+                                                        if (HIGHLIGHT_COLORS.includes(drawColor) && !PEN_COLORS.includes(drawColor)) {
+                                                            setDrawColor(PEN_COLORS[0])
+                                                        }
+                                                        if (strokeWidth > 14) setStrokeWidth(3)
+                                                        if (drawOpacity < 0.5) setDrawOpacity(0.95)
                                                     }
                                                     if (t.id === 'sign' && !pendingSignatureUrl) {
                                                         setShowSignatureModal(true)
+                                                    }
+                                                    if (t.id === 'image' && !pendingImageUrl) {
+                                                        void handlePickInsertImage()
                                                     }
                                                 }}
                                                 className={`py-2 rounded flex flex-col items-center gap-1 text-[10px] transition-none ${
@@ -2219,32 +3163,134 @@ export default function PdfStudio({
                                                         : 'bg-[#1c1c1c] hover:bg-[#242424] text-neutral-400'
                                                 }`}
                                             >
-                                                <Icon size={14} />
+                                                <Icon size={13} />
                                                 <span>{t.label}</span>
                                             </button>
                                         )
                                     })}
                                 </div>
 
-                                {(annotateTool === 'pen' || annotateTool === 'highlight' || annotateTool === 'text') && (
-                                    <div className="flex items-center justify-between pt-1">
-                                        <span className="text-[11px] text-neutral-400">Color</span>
-                                        <div className="flex items-center gap-1.5">
-                                            {(annotateTool === 'highlight' ? HIGHLIGHT_COLORS : PEN_COLORS).map(c => (
-                                                <button
-                                                    key={c}
-                                                    type="button"
-                                                    onClick={() => setDrawColor(c)}
-                                                    style={{ backgroundColor: c }}
-                                                    className={`w-5 h-5 rounded-full ${
-                                                        drawColor === c ? 'ring-2 ring-white ring-offset-2 ring-offset-[#141414]' : ''
-                                                    }`}
+                                {annotateTool === 'select' && (
+                                    <p className="text-[10px] text-neutral-500 leading-relaxed pt-0.5">
+                                        Drag any text, sticky note, stamp, image, or signature to reposition. Drag blue corners to resize.
+                                    </p>
+                                )}
+
+                                {annotateTool === 'eraser' && (
+                                    <p className="text-[10px] text-neutral-500 leading-relaxed pt-0.5">
+                                        Click any stroke, shape, text, sticky note, stamp, image, or signature on a page to erase it.
+                                    </p>
+                                )}
+
+                                {/* Color Swatches + Custom Color Picker */}
+                                {(annotateTool === 'pen' ||
+                                    annotateTool === 'highlight' ||
+                                    annotateTool === 'rect' ||
+                                    annotateTool === 'ellipse' ||
+                                    annotateTool === 'line' ||
+                                    annotateTool === 'arrow' ||
+                                    annotateTool === 'text') && (
+                                    <div className="space-y-2 pt-1">
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-[11px] text-neutral-400">Color</span>
+                                            <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                                {(annotateTool === 'highlight' ? HIGHLIGHT_COLORS : PEN_COLORS).map(c => (
+                                                    <button
+                                                        key={c}
+                                                        type="button"
+                                                        onClick={() => setDrawColor(c)}
+                                                        style={{ backgroundColor: c }}
+                                                        className={`w-4 h-4 rounded-full ${
+                                                            drawColor === c ? 'ring-2 ring-white ring-offset-1 ring-offset-[#141414]' : ''
+                                                        }`}
+                                                    />
+                                                ))}
+                                                <label
+                                                    title="Custom color"
+                                                    className="w-4 h-4 rounded-full bg-gradient-to-tr from-red-500 via-emerald-400 to-blue-500 cursor-pointer overflow-hidden flex items-center justify-center"
+                                                >
+                                                    <input
+                                                        type="color"
+                                                        value={drawColor}
+                                                        onChange={e => setDrawColor(e.target.value)}
+                                                        className="opacity-0 w-0 h-0"
+                                                    />
+                                                </label>
+                                            </div>
+                                        </div>
+
+                                        {/* Fill Toggle for Rect / Circle */}
+                                        {(annotateTool === 'rect' || annotateTool === 'ellipse') && (
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-[11px] text-neutral-400">Fill</span>
+                                                <div className="flex items-center gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setShapeFillColor(null)}
+                                                        className={`px-2 py-0.5 rounded text-[10px] ${
+                                                            shapeFillColor === null ? 'bg-[#2a2a2a] text-white' : 'bg-[#1c1c1c] text-neutral-400'
+                                                        }`}
+                                                    >
+                                                        None
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setShapeFillColor(drawColor)}
+                                                        className={`px-2 py-0.5 rounded text-[10px] ${
+                                                            shapeFillColor !== null ? 'bg-[#2a2a2a] text-white' : 'bg-[#1c1c1c] text-neutral-400'
+                                                        }`}
+                                                    >
+                                                        Solid
+                                                    </button>
+                                                    {shapeFillColor !== null && (
+                                                        <input
+                                                            type="color"
+                                                            value={shapeFillColor}
+                                                            onChange={e => setShapeFillColor(e.target.value)}
+                                                            className="w-5 h-5 rounded bg-transparent cursor-pointer"
+                                                        />
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {/* Stroke Width */}
+                                        {(annotateTool === 'pen' ||
+                                            annotateTool === 'highlight' ||
+                                            annotateTool === 'rect' ||
+                                            annotateTool === 'ellipse' ||
+                                            annotateTool === 'line' ||
+                                            annotateTool === 'arrow') && (
+                                            <div className="flex items-center justify-between text-[11px] text-neutral-400">
+                                                <span>Thickness ({strokeWidth}px)</span>
+                                                <input
+                                                    type="range"
+                                                    min={annotateTool === 'highlight' ? 8 : 1}
+                                                    max={annotateTool === 'highlight' ? 36 : 14}
+                                                    value={strokeWidth}
+                                                    onChange={e => setStrokeWidth(Number(e.target.value))}
+                                                    className="w-24 accent-blue-400"
                                                 />
-                                            ))}
+                                            </div>
+                                        )}
+
+                                        {/* Opacity */}
+                                        <div className="flex items-center justify-between text-[11px] text-neutral-400">
+                                            <span>Opacity ({Math.round(drawOpacity * 100)}%)</span>
+                                            <input
+                                                type="range"
+                                                min={0.1}
+                                                max={1}
+                                                step={0.05}
+                                                value={drawOpacity}
+                                                onChange={e => setDrawOpacity(Number(e.target.value))}
+                                                className="w-24 accent-blue-400"
+                                            />
                                         </div>
                                     </div>
                                 )}
 
+                                {/* Advanced Text Controls */}
                                 {annotateTool === 'text' && (
                                     <div className="space-y-2 pt-1">
                                         <input
@@ -2254,20 +3300,183 @@ export default function PdfStudio({
                                             placeholder="Type text, then click on page…"
                                             className="w-full bg-[#1b1b1b] focus:bg-[#222] rounded-md px-2.5 py-1.5 text-xs text-white placeholder-neutral-500 focus:outline-none select-text"
                                         />
+                                        <div className="flex items-center gap-1">
+                                            {(['sans', 'serif', 'mono'] as const).map(fam => (
+                                                <button
+                                                    key={fam}
+                                                    type="button"
+                                                    onClick={() => setTextFontFamily(fam)}
+                                                    className={`flex-1 py-1 rounded text-[10px] capitalize ${
+                                                        textFontFamily === fam ? 'bg-[#2a2a2a] text-white' : 'bg-[#1c1c1c] text-neutral-400'
+                                                    }`}
+                                                >
+                                                    {fam}
+                                                </button>
+                                            ))}
+                                            <button
+                                                type="button"
+                                                onClick={() => setTextBold(b => !b)}
+                                                title="Bold"
+                                                className={`p-1.5 rounded ${textBold ? 'bg-[#2a2a2a] text-white' : 'bg-[#1c1c1c] text-neutral-400'}`}
+                                            >
+                                                <Bold size={11} />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setTextItalic(i => !i)}
+                                                title="Italic"
+                                                className={`p-1.5 rounded ${textItalic ? 'bg-[#2a2a2a] text-white' : 'bg-[#1c1c1c] text-neutral-400'}`}
+                                            >
+                                                <Italic size={11} />
+                                            </button>
+                                        </div>
                                         <div className="flex items-center justify-between text-[11px] text-neutral-400">
                                             <span>Size ({textNoteSize}pt)</span>
                                             <input
                                                 type="range"
-                                                min={10}
-                                                max={32}
+                                                min={8}
+                                                max={48}
                                                 value={textNoteSize}
                                                 onChange={e => setTextNoteSize(Number(e.target.value))}
-                                                className="w-28 accent-blue-400"
+                                                className="w-24 accent-blue-400"
                                             />
+                                        </div>
+                                        <div className="flex items-center justify-between text-[11px] text-neutral-400">
+                                            <span>Backdrop</span>
+                                            <div className="flex items-center gap-1">
+                                                {(
+                                                    [
+                                                        { label: 'None', value: null },
+                                                        { label: 'White', value: '#ffffff' },
+                                                        { label: 'Yellow', value: '#fef08a' },
+                                                        { label: 'Dark', value: '#18181b' },
+                                                    ] as const
+                                                ).map(bg => (
+                                                    <button
+                                                        key={bg.label}
+                                                        type="button"
+                                                        onClick={() => setTextBgColor(bg.value)}
+                                                        className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                                            textBgColor === bg.value ? 'bg-[#2a2a2a] text-white' : 'bg-[#1c1c1c] text-neutral-400'
+                                                        }`}
+                                                    >
+                                                        {bg.label}
+                                                    </button>
+                                                ))}
+                                            </div>
                                         </div>
                                     </div>
                                 )}
 
+                                {/* Sticky Note Controls */}
+                                {annotateTool === 'sticky' && (
+                                    <div className="space-y-2 pt-1">
+                                        <textarea
+                                            rows={2}
+                                            value={stickyDraft}
+                                            onChange={e => setStickyDraft(e.target.value)}
+                                            placeholder="Note text, then click page to pin…"
+                                            className="w-full bg-[#1b1b1b] focus:bg-[#222] rounded-md px-2.5 py-1.5 text-xs text-white placeholder-neutral-500 focus:outline-none resize-none select-text"
+                                        />
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-[11px] text-neutral-400">Note color</span>
+                                            <div className="flex items-center gap-1.5">
+                                                {STICKY_COLORS.map(c => (
+                                                    <button
+                                                        key={c}
+                                                        type="button"
+                                                        onClick={() => setStickyColor(c)}
+                                                        style={{ backgroundColor: c }}
+                                                        className={`w-5 h-5 rounded-full ${
+                                                            stickyColor === c ? 'ring-2 ring-white ring-offset-1 ring-offset-[#141414]' : ''
+                                                        }`}
+                                                    />
+                                                ))}
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Stamp Controls */}
+                                {annotateTool === 'stamp' && (
+                                    <div className="space-y-2.5 pt-1">
+                                        <div className="flex flex-wrap gap-1">
+                                            {STAMP_PRESETS.map(preset => (
+                                                <button
+                                                    key={preset.label}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setStampLabel(preset.label)
+                                                        setStampColor(preset.color)
+                                                    }}
+                                                    style={{ color: preset.color }}
+                                                    className={`px-2 py-1 rounded text-[10px] font-bold tracking-wider ${
+                                                        stampLabel === preset.label ? 'bg-[#2a2a2a]' : 'bg-[#1c1c1c] hover:bg-[#242424]'
+                                                    }`}
+                                                >
+                                                    {preset.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                        <input
+                                            type="text"
+                                            value={stampLabel}
+                                            onChange={e => setStampLabel(e.target.value)}
+                                            placeholder="Custom stamp label…"
+                                            className="w-full bg-[#1b1b1b] focus:bg-[#222] rounded-md px-2.5 py-1.5 text-xs text-white uppercase placeholder-neutral-500 focus:outline-none select-text"
+                                        />
+                                        <div className="flex items-center justify-between text-[11px] text-neutral-400">
+                                            <span>Angle ({stampRotation}°)</span>
+                                            <input
+                                                type="range"
+                                                min={-30}
+                                                max={30}
+                                                step={2}
+                                                value={stampRotation}
+                                                onChange={e => setStampRotation(Number(e.target.value))}
+                                                className="w-24 accent-blue-400"
+                                            />
+                                        </div>
+                                        <p className="text-[10px] text-neutral-500">Click anywhere on a page to stamp, then drag or resize.</p>
+                                    </div>
+                                )}
+
+                                {/* Insert Image Controls */}
+                                {annotateTool === 'image' && (
+                                    <div className="space-y-2 pt-1">
+                                        {pendingImageUrl && (
+                                            <div className="h-16 rounded bg-[#0c0c0c] p-1.5 flex items-center justify-center">
+                                                <img src={pendingImageUrl} alt="Selected" className="max-h-full max-w-full object-contain" />
+                                            </div>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => void handlePickInsertImage()}
+                                            className="w-full py-1.5 px-2.5 rounded bg-[#1c1c1c] hover:bg-[#262626] text-[11px] text-neutral-200"
+                                        >
+                                            {pendingImageUrl ? 'Choose another image…' : 'Pick image from disk…'}
+                                        </button>
+                                        {pendingImageUrl && (
+                                            <div className="space-y-1.5">
+                                                <div className="flex items-center justify-between text-[11px] text-neutral-400">
+                                                    <span>Opacity ({Math.round(drawOpacity * 100)}%)</span>
+                                                    <input
+                                                        type="range"
+                                                        min={0.15}
+                                                        max={1}
+                                                        step={0.05}
+                                                        value={drawOpacity}
+                                                        onChange={e => setDrawOpacity(Number(e.target.value))}
+                                                        className="w-24 accent-blue-400"
+                                                    />
+                                                </div>
+                                                <p className="text-[10px] text-neutral-500">Click anywhere on a page to place, then drag or resize.</p>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                {/* Signature Controls */}
                                 {annotateTool === 'sign' && (
                                     <div className="space-y-2 pt-1">
                                         {pendingSignatureUrl && (
@@ -2285,27 +3494,6 @@ export default function PdfStudio({
                                         {pendingSignatureUrl && (
                                             <p className="text-[10px] text-neutral-500">Click anywhere on a page to place, then drag to move or resize.</p>
                                         )}
-                                    </div>
-                                )}
-
-                                {(strokes.length > 0 || textNotes.length > 0 || signatures.length > 0) && (
-                                    <div className="flex items-center gap-2 pt-1">
-                                        {strokes.length > 0 && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setStrokes(prev => prev.slice(0, -1))}
-                                                className="flex-1 py-1.5 rounded bg-[#1c1c1c] hover:bg-[#262626] text-[11px] text-neutral-300"
-                                            >
-                                                Undo stroke
-                                            </button>
-                                        )}
-                                        <button
-                                            type="button"
-                                            onClick={() => { setStrokes([]); setTextNotes([]); setSignatures([]) }}
-                                            className="flex-1 py-1.5 rounded bg-[#1c1c1c] hover:bg-red-500/20 text-[11px] text-neutral-400 hover:text-red-400"
-                                        >
-                                            Clear all
-                                        </button>
                                     </div>
                                 )}
                             </div>
@@ -2512,8 +3700,6 @@ export default function PdfStudio({
                             </div>
                         </div>
                     )}
-                        </motion.div>
-                    </AnimatePresence>
                 </aside>
             </div>
 
@@ -2523,7 +3709,6 @@ export default function PdfStudio({
                     ref={dragGhostRef}
                     style={{
                         transform: `translate3d(${dragReorder.startX + 14}px, ${dragReorder.startY - 24}px, 0)`,
-                        willChange: 'transform',
                     }}
                     className="fixed top-0 left-0 z-[9999] pointer-events-none select-none"
                 >

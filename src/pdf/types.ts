@@ -2,7 +2,22 @@ import type * as pdfjsLib from 'pdfjs-dist'
 
 export type StudioMode = 'redact' | 'organize' | 'annotate' | 'protect'
 export type PageScope = 'current' | 'all' | 'odd' | 'even' | 'custom'
-export type AnnotateTool = 'select' | 'pen' | 'highlight' | 'text' | 'sign'
+export type AnnotateTool =
+    | 'select'
+    | 'pen'
+    | 'highlight'
+    | 'rect'
+    | 'ellipse'
+    | 'line'
+    | 'arrow'
+    | 'text'
+    | 'sticky'
+    | 'stamp'
+    | 'image'
+    | 'sign'
+    | 'eraser'
+export type ShapeKind = 'rect' | 'ellipse' | 'line' | 'arrow'
+export type TextFontFamily = 'sans' | 'serif' | 'mono'
 export type CompressLevel = 'none' | 'low' | 'balanced' | 'extreme'
 export type PageNumberPosition =
     | 'bottom-center'
@@ -65,7 +80,22 @@ export interface StrokeItem {
     tool: 'pen' | 'highlight'
     color: string
     width: number // normalized fraction of page width (~0.003 for pen, ~0.022 for highlight)
+    opacity: number // 0.1..1
     points: { x: number; y: number }[]
+}
+
+export interface ShapeItem {
+    id: string
+    pageKey: string
+    kind: ShapeKind
+    x1: number // normalized 0..1
+    y1: number
+    x2: number
+    y2: number
+    color: string
+    fillColor: string | null
+    strokeWidth: number // normalized fraction of page width (~0.002..0.015)
+    opacity: number // 0.1..1
 }
 
 export interface TextNoteItem {
@@ -76,6 +106,43 @@ export interface TextNoteItem {
     text: string
     color: string
     fontSize: number // pt
+    fontFamily: TextFontFamily
+    bold: boolean
+    italic: boolean
+    bgColor: string | null
+    opacity: number
+}
+
+export interface StickyNoteItem {
+    id: string
+    pageKey: string
+    x: number
+    y: number
+    text: string
+    color: string
+}
+
+export interface StampItem {
+    id: string
+    pageKey: string
+    x: number
+    y: number
+    w: number
+    h: number
+    label: string
+    color: string
+    rotation: number // degrees, e.g. -12
+}
+
+export interface ImageOverlayItem {
+    id: string
+    pageKey: string
+    x: number
+    y: number
+    w: number
+    h: number
+    dataUrl: string
+    opacity: number
 }
 
 export interface SignatureItem {
@@ -86,6 +153,16 @@ export interface SignatureItem {
     w: number
     h: number
     dataUrl: string
+}
+
+export interface AnnotationSnapshot {
+    strokes: StrokeItem[]
+    shapes: ShapeItem[]
+    textNotes: TextNoteItem[]
+    stickyNotes: StickyNoteItem[]
+    stamps: StampItem[]
+    images: ImageOverlayItem[]
+    signatures: SignatureItem[]
 }
 
 export interface WatermarkConfig {
@@ -111,6 +188,16 @@ export interface ProtectConfig {
     stripMetadata: boolean
     flattenAll: boolean
 }
+
+export const STAMP_PRESETS: { label: string; color: string }[] = [
+    { label: 'APPROVED', color: '#16a34a' },
+    { label: 'CONFIDENTIAL', color: '#dc2626' },
+    { label: 'DRAFT', color: '#2563eb' },
+    { label: 'FINAL', color: '#059669' },
+    { label: 'REVIEWED', color: '#7c3aed' },
+    { label: 'URGENT', color: '#ea580c' },
+    { label: 'VOID', color: '#525252' },
+]
 
 export const PRIVACY_PATTERNS: { id: string; label: string; regex: RegExp }[] = [
     { id: 'ssn', label: 'SSN', regex: /\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/ },
