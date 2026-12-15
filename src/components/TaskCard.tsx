@@ -109,9 +109,16 @@ function TaskCard({
                     ? 'bg-blue-500/15 text-blue-400'
                     : boxClass
 
+    const isPdf = /\.pdf$/i.test(name)
+
     return (
         <article
             aria-label={name}
+            onDoubleClick={(e) => {
+                if (!isPdf) return
+                if ((e.target as HTMLElement).closest('button, input, select, a, [role="listbox"]')) return
+                window.dispatchEvent(new CustomEvent('shift-pdf-studio', { detail: filePath }))
+            }}
             className={`group relative rounded-md border font-mono text-xs overflow-hidden transition-none ${
                 status === 'converting'
                     ? 'bg-[#0e131f] border-blue-500/30'

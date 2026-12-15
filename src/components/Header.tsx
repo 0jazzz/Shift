@@ -1,8 +1,48 @@
+import { useRef, useState } from 'react'
 import { Monitor, Minus, X, Square, Settings, Activity, Cpu, Terminal, Clock } from 'lucide-react'
 import { useAppStore } from '../store/appStore'
 import { invoke } from '@tauri-apps/api/core'
 
-export default function Header() {
+function TitlebarDocumentName({ text }: { text: string }) {
+    const [hovered, setHovered] = useState(false)
+    const [truncated, setTruncated] = useState(false)
+    const textRef = useRef<HTMLSpanElement>(null)
+
+    const onEnter = () => {
+        if (textRef.current) {
+            setTruncated(textRef.current.scrollWidth > textRef.current.clientWidth + 1)
+        }
+        setHovered(true)
+    }
+
+    const showExpanded = hovered && truncated
+
+    return (
+        <div
+            className="relative max-w-[300px] h-7 flex items-center justify-center"
+            onMouseEnter={onEnter}
+            onMouseLeave={() => setHovered(false)}
+        >
+            <span
+                ref={textRef}
+                className={`block truncate font-sans text-xs font-medium text-neutral-300 transition-opacity duration-150 ${
+                    showExpanded ? 'opacity-0' : 'opacity-100'
+                }`}
+            >
+                {text}
+            </span>
+            <div
+                className={`absolute left-1/2 -translate-x-1/2 top-0 h-full flex items-center z-50 whitespace-nowrap bg-[#0a0a0a] px-3 transition-opacity duration-150 ${
+                    showExpanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                }`}
+            >
+                <span className="font-sans text-xs font-medium text-neutral-100">{text}</span>
+            </div>
+        </div>
+    )
+}
+
+export default function Header({ activeDocument }: { activeDocument?: string | null }) {
     const toggleSettings = useAppStore(state => state.toggleSettings)
     const toggleLogs = useAppStore(state => state.toggleLogs)
     const toggleArchive = useAppStore(state => state.toggleArchive)
@@ -21,7 +61,7 @@ export default function Header() {
 
     return (
         <div
-            className="h-10 shrink-0 bg-[#0a0a0a] flex items-center px-4 justify-between font-mono text-xs select-none"
+            className="relative h-10 shrink-0 bg-[#0a0a0a] flex items-center px-4 justify-between font-mono text-xs select-none"
             onPointerDown={(e) => {
                 // Start drag if we didn't click a button or interactive element
                 if (!(e.target as HTMLElement).closest('button')) {
@@ -77,6 +117,13 @@ export default function Header() {
                     </button>
                 </div>
             </div>
+
+            {/* Center: Active Document Title (when inside PDF Studio) */}
+            {activeDocument && (
+                <div className="hidden md:flex absolute left-1/2 -translate-x-1/2 items-center">
+                    <TitlebarDocumentName text={activeDocument} />
+                </div>
+            )}
 
             {/* Right: Controls */}
             <div className="flex items-center gap-3 flex-shrink-0 ml-6">

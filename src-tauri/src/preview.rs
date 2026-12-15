@@ -1,6 +1,42 @@
 use std::{fs::File, io::Read, path::Path};
 
 const MAX_PREVIEW_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_PDF_BYTES: u64 = 128 * 1024 * 1024;
+
+fn read_pdf(path: &Path) -> Result<Vec<u8>, String> {
+    let extension = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if extension != "pdf" {
+        return Err("Only PDF files can be opened in PDF Studio.".into());
+    }
+    let file = File::open(path)
+        .map_err(|_| "The PDF could not be opened. It may have moved or been deleted.")?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| "Could not read the PDF file size.")?;
+    if !metadata.is_file() || metadata.len() > MAX_PDF_BYTES {
+        return Err("PDF Studio supports files up to 128 MB.".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_PDF_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Could not read the PDF file.")?;
+    if bytes.len() as u64 > MAX_PDF_BYTES {
+        return Err("The PDF is too large to open in PDF Studio.".into());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn read_pdf_preview(path: String) -> Result<tauri::ipc::Response, String> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || read_pdf(Path::new(&path)))
+        .await
+        .map_err(|error| error.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
 
 fn read_image(path: &Path) -> Result<Vec<u8>, String> {
     let extension = path

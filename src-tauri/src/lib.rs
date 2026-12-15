@@ -825,6 +825,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             tools::run_tool,
             preview::read_image_preview,
+            preview::read_pdf_preview,
             check_dependencies,
             get_missing_dependencies,
             detect_gpus,

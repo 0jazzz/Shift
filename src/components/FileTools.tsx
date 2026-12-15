@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { Archive, Check, ChevronDown, Crop, File, FileStack, Maximize, RotateCw, X } from 'lucide-react'
+import { Archive, Check, ChevronDown, Crop, File, FilePenLine, FileStack, Maximize, RotateCw, X } from 'lucide-react'
 import { tools, type Tool } from '../tools'
 import { useImageThumbnail } from './ImagePreview'
 import ImageEditorModal from './ImageEditorModal'
@@ -46,9 +46,20 @@ function launch(id:string, files:string[]) {
 
 export function FileActions({path}:{path:string}) {
     const groups=actions(path)
-    const quick=Object.values(groups).flat().slice(0,4)
+    const isPdf = /\.pdf$/i.test(path)
+    const quick=Object.values(groups).flat().slice(0, isPdf ? 3 : 4)
     const [expanded,setExpanded]=useState(false)
+    const openPdfStudio = () => window.dispatchEvent(new CustomEvent('shift-pdf-studio', { detail: path }))
     return <div className="file-actions" aria-label={`Actions for ${name(path)}`}>
+        {isPdf && (
+            <button
+                onClick={openPdfStudio}
+                className="!bg-blue-500/15 hover:!bg-blue-500/25 !text-blue-300 font-medium"
+            >
+                <FilePenLine size={13} className="!text-blue-300" />
+                Open Editor
+            </button>
+        )}
         {quick.map(id=>{
             const Icon=icons[id]
             return <button key={id} onClick={()=>launch(id,[path])}>

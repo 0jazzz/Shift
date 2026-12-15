@@ -17,6 +17,7 @@ const Onboarding = lazy(() => import('./components/Onboarding'))
 const LogsPanel = lazy(() => import('./components/LogsPanel'))
 const ArchivePanel = lazy(() => import('./components/ArchivePanel'))
 const MetadataModal = lazy(() => import('./components/MetadataModal'))
+const PdfStudio = lazy(() => import('./components/PdfStudio'))
 
 type InitNotice = { type: 'info' | 'warning'; message: string }
 type ProgressUpdate = { id: string; updates: Partial<Task> }
@@ -130,6 +131,7 @@ function App() {
     const [batchFormat, setBatchFormat] = useState('Select')
     const [showSplash, setShowSplash] = useState(false)
     const [splashReady, setSplashReady] = useState(true)
+    const [pdfStudioPath, setPdfStudioPath] = useState<string | null>(null)
     const [splashKey, setSplashKey] = useState(0)
     const [onboardingKey, setOnboardingKey] = useState(0)
 
@@ -537,12 +539,28 @@ function App() {
         pauseResolver.current = null
     }
 
+    useEffect(() => {
+        const onOpenPdf = (event: Event) => {
+            const path = (event as CustomEvent<string>).detail
+            if (typeof path === 'string' && path) setPdfStudioPath(path)
+        }
+        window.addEventListener('shift-pdf-studio', onOpenPdf)
+        return () => window.removeEventListener('shift-pdf-studio', onOpenPdf)
+    }, [])
+
     const canConvert = queueStats.configured > 0 && (!isConverting || isPaused)
+
+    const activePdfName = pdfStudioPath ? (pdfStudioPath.split(/[\\/]/).pop() || pdfStudioPath) : null
 
     return (
         <div className="h-full min-h-0 bg-black text-white flex flex-col select-none overflow-hidden font-sans">
-            <Header />
+            <Header activeDocument={activePdfName} />
 
+            {pdfStudioPath ? (
+                <Suspense fallback={null}>
+                    <PdfStudio path={pdfStudioPath} onBack={() => setPdfStudioPath(null)} />
+                </Suspense>
+            ) : (
             <div className={`app-workspace ${tasks.length ? 'has-queue' : ''}`}>
                 <HeroDropZone onFileDrop={handleFileDrop} compact={tasks.length > 0} />
                 <FileTools />
@@ -755,13 +773,14 @@ function App() {
                     )}
                 </AnimatePresence>
             </div>
+            )}
 
             <SettingsDrawer
                 onReplayOnboarding={replayOnboarding}
                 onReplaySplash={replaySplash}
             />
 
-            {!showSplash && !isSettingsOpen && (
+            {!showSplash && !isSettingsOpen && !pdfStudioPath && (
                 <div className="fixed top-12 right-5 z-[9998] flex items-center gap-2 pointer-events-auto select-none">
                     <button
                         type="button"
